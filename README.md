@@ -38,104 +38,16 @@ pip install bsrn[viz]
 ```
 
 <!-- BEGIN BSRN STUDIO -->
-### Interactive quality review — BSRN Studio (`bsrn[studio]`)
-
-Studio provides a browser-based, non-destructive review workflow for **one-minute** BSRN station-to-archive data. It complements the automatic QC and static `[viz]` tools; it does not change the scientific QC algorithms. The review engine (`bsrn.review`) can also be used independently of the web interface.
-
-Install the optional extra (once this contribution is included in the release):
+### Optional Quality Review Interface (BSRN Studio)
+BSRN Studio is a local browser interface for reviewing the QC of **one-minute** station-to-archive data. It records operator decisions next to the automatic flags, without changing the QC algorithms, thresholds or flags.
 
 ```bash
-pip install 'bsrn[studio]'
+pip install bsrn[studio]
+bsrn-studio --demo --workspace ./demo-review   # synthetic example
+bsrn-studio run1126.dat.gz                     # import a station-month and start reviewing
 ```
 
-From a development checkout:
-
-```bash
-python -m pip install -e '.[studio]'
-bsrn-studio --demo --workspace ./demo-review  # synthetic example
-bsrn-studio                                 # persistent station library
-```
-
-The CLI opens a browser at `http://127.0.0.1:8765` (change with `--port`). All graphical assets are served locally. The default library is `~/.bsrn/studio/`; choose a different location with `--library /path/to/library`. Use `--no-browser` to start without opening a browser. Do not commit the library or user configuration to Git.
-
-**Studio 1.0.0 — operator workflow**
-
-One view per step, in the order of the work:
-
-1. **Station Library** — import `.dat`/`.dat.gz` files (complete UTC minute grid, upstream parser), find a station-month version by station, month, filename or hash, and open it. Identical content resumes the same review; changed content is a distinct version.
-2. **Monthly Overview** — month-level results only, on one screen: review progress, availability, automatic QC by test family, anomalies to review, a day × family flag matrix (tests, missing data and manual QC on demand), days needing attention and availability per component. Click any day or cell to open the corresponding anomaly. No editing.
-3. **Daily QC** — two modes sharing the day, zoom and selection (switch with `M`):
-   - **Automatic QC.** Automatic results are accepted by default; review by exception. Walk through the anomaly queue (`N`/`P`), see why each test fired (its condition, its limits and test quantities on the charts), then *Override* the cells you judge valid (reason required) or *Restore* the automatic result, and *Mark reviewed*. The inspector shows the automatic result, the operator decision and the final flag separately. A day can be validated once its anomalies are reviewed.
-   - **Manual QC.** Select an interval or exact points on the charts, choose variables, then flag *Reject*, *Suspect* or add a *Note*, with a reason and an optional justification. The day's manual flags are listed; each can be edited (one journaled replacement) or deleted.
-4. **Finalize & Export** — readiness and blocking checks, remaining work, acknowledgement of scientific warnings, revision-pinned HTML/PDF reports, CSV, review journal and the cleaned BSRN archive (requires the original source; drafts need explicit confirmation), batch reports.
-
-```bash
-# Import directly into a persistent library
-bsrn-studio run1126.dat.gz --library ./bsrn-library
-
-# Reopen a legacy review workspace, or copy it into the library
-bsrn-studio ./review-run1126
-bsrn-studio --library ./bsrn-library --adopt ./review-run1126
-```
-
-Legacy workspaces without their original archive support review, CSV and reports, but cannot produce a complete station-to-archive file. Back up the complete library while Studio is stopped (source files, snapshots, manifests and SQLite journals). See [the Studio guide](docs/quality_studio.md) for keyboard shortcuts, review semantics, the API and limitations.
-
-#### Read-only tools
-
-- **Analysis** — closure scatter for a day, comparison of up to seven days on the same UTC clock, solar geometry (saved geometry or upstream `get_solar_position` when station coordinates are available; missing geometry is reported, not invented), instrument health across imported months (availability, automatic failures, retained daytime P99, nocturnal offset, daytime closure, constant runs). These are diagnostics, not QC tests.
-- **Versions** — compare two immutable snapshots of the same station and UTC month and transfer compatible manual decisions (identical minute context, metadata, schema and QC provenance, no decision in the target) as one reversible `TRANSFER` event after explicit confirmation.
-
-#### Access profiles and authentication
-
-By default Studio is a **trusted local owner** with access to every imported station. To restrict an individual local invocation, or start a read-only executive view:
-
-```bash
-bsrn-studio --library ./bsrn-library --station RUN --operator mathieu
-bsrn-studio --library ./bsrn-library --role executive
-```
-
-These CLI profiles are not authenticated accounts and do not protect against local filesystem access. For separate user identities, enable the optional HTTP Basic authentication using a JSON configuration. Generate a salted PBKDF2-SHA256 hash for **each** user (the command prompts for a password and confirmation; use at least 12 characters):
-
-```bash
-python -m bsrn.studio.auth
-```
-
-Create `users.json` outside the repository. Replace both placeholders with the full generated hashes, never with plaintext passwords:
-
-```json
-{
-  "run-operator": {
-    "role": "operator",
-    "station": "RUN",
-    "password_hash": "REPLACE_WITH_GENERATED_HASH"
-  },
-  "committee-reviewer": {
-    "role": "executive",
-    "password_hash": "REPLACE_WITH_GENERATED_HASH"
-  }
-}
-```
-
-- `operator`: one required three-letter station code; may import, review, undo/redo, validate, acknowledge scientific warnings and export its own station only.
-- `executive`: read-only access to all imported stations by default; add `"station": "RUN"` to restrict the account to one station. May inspect reports, check readiness and download permitted data; cannot modify reviews or import files.
-- Authenticated operator identity comes from the server, not the browser input. Station and write permissions are enforced on every workspace endpoint, including reports and downloads.
-
-```bash
-chmod 600 users.json
-bsrn-studio --library ./bsrn-library --users ./users.json --no-browser
-```
-
-Open `http://127.0.0.1:8765` and authenticate using your username and original password. Restart Studio after changing the configuration. The CLI deliberately binds to **loopback only**. Never expose HTTP Basic authentication over plaintext HTTP to a network. This is not a hardened public service: a deployment for geographically distributed stations needs an audited HTTPS reverse proxy or institutional identity integration, access controls on the library, rate/upload limits, backup and recovery, and security testing. The existing journal supports optimistic revision checks, not distributed multi-instance concurrency.
-
-
-#### Workspace recovery
-
-- From the Station Library, **Delete** removes one exact source version and its review from the active catalogue after confirmation of station, month, filename, hash and revision. Operators can remove only their own station's files; executive reviewers cannot remove files.
-- Removal moves the entire workspace into `<library>/.trash/<workspace-id>-<unique-id>`; data and journal are not erased. To restore it, stop Studio and move the folder back to `<library>/<workspace-id>` (the 64-character prefix), without overwriting an existing workspace. Include `.trash` in backups where appropriate.
-
-#### Scientific scope
-
-Studio reviews one-minute data and records operator decisions beside the automatic results: it adds no QC test, threshold or flag. Test limits and quantities shown on the charts are recomputed with the upstream formulas only when the workspace was flagged by the installed upstream version, and are tested to reproduce the upstream flags exactly; otherwise no limit is invented. Version 1.0.0 applies to Studio; the `bsrn` package version is unchanged. Journals with batch reviews or edited flags cannot be replayed by older Studio releases: do not downgrade. See [architecture](docs/studio_architecture.md), [audit](docs/studio_audit.md), [changelog](docs/studio_changelog.md) and [test report](docs/studio_test_report.md).
+See the [BSRN Studio guide](docs/quality_studio.md) for the workflow, options, access control and API.
 <!-- END BSRN STUDIO -->
 
 ## Usage

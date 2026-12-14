@@ -13,7 +13,16 @@ bsrn-studio --library ./bsrn-library                # persistent station library
 bsrn-studio run1126.dat.gz --library ./bsrn-library # import, then open the library
 ```
 
-The server listens on `127.0.0.1:8765` (`--port`, `--no-browser`). Every asset, Plotly included, is served locally: no CDN, no network. An optional upstream clear-sky model (`--clear-sky ineichen`) may need network data; none is downloaded by default. Profiles, authentication and recovery are described in the README.
+The server listens on `127.0.0.1:8765` (`--port`, `--no-browser`). Every asset, Plotly included, is served locally: no CDN, no network. An optional upstream clear-sky model (`--clear-sky ineichen`) may need network data; none is downloaded by default.
+
+The default library is `~/.bsrn/studio/` (`--library` to change it). Importing identical content resumes the same review; changed content becomes a distinct version. A legacy review workspace can be reopened directly, or copied into the library:
+
+```sh
+bsrn-studio ./review-run1126
+bsrn-studio --library ./bsrn-library --adopt ./review-run1126
+```
+
+Legacy workspaces without their original archive support review, CSV and reports, but cannot produce a complete station-to-archive file. Do not commit the library or user configuration to Git.
 
 ## Workflow
 
@@ -80,6 +89,58 @@ The plotted layer (raw, after automatic QC, final, raw vs final) and the additio
 | ? | Help |
 
 Shortcuts are disabled while typing in a form field.
+
+### Read-only tools
+
+- **Analysis** — closure scatter for a day, comparison of up to seven days on the same UTC clock, solar geometry (saved geometry, or upstream `get_solar_position` when station coordinates are available; missing geometry is reported, not invented), instrument health across imported months (availability, automatic failures, retained daytime P99, nocturnal offset, daytime closure, constant runs). These are diagnostics, not QC tests.
+- **Versions** — compare two immutable snapshots of the same station and UTC month, and transfer compatible manual decisions (identical minute context, metadata, schema and QC provenance, no decision in the target) as one reversible `TRANSFER` event after explicit confirmation.
+
+## Access profiles and authentication
+
+By default Studio is a **trusted local owner** with access to every imported station. To restrict one local invocation, or to start a read-only executive view:
+
+```sh
+bsrn-studio --library ./bsrn-library --station RUN --operator mathieu
+bsrn-studio --library ./bsrn-library --role executive
+```
+
+These CLI profiles are not authenticated accounts and do not protect against local filesystem access. For separate identities, enable the optional HTTP Basic authentication with a JSON file. Generate a salted PBKDF2-SHA256 hash for **each** user. The command prompts for the password twice; use at least 12 characters:
+
+```sh
+python -m bsrn.studio.auth
+```
+
+Create `users.json` outside the repository, with the generated hashes in place of the placeholders (never plaintext passwords):
+
+```json
+{
+  "run-operator": {"role": "operator", "station": "RUN", "password_hash": "REPLACE_WITH_GENERATED_HASH"},
+  "committee-reviewer": {"role": "executive", "password_hash": "REPLACE_WITH_GENERATED_HASH"}
+}
+```
+
+- `operator`: one required three-letter station code. May import, review, undo/redo, validate, acknowledge scientific warnings and export, for its own station only.
+- `executive`: read-only access to all imported stations; add `"station": "RUN"` to restrict the account to one station. May inspect reports, check readiness and download permitted data. Cannot modify reviews or import files.
+- The authenticated operator identity comes from the server, not from the browser. Station and write permissions are enforced on every workspace endpoint, reports and downloads included.
+
+```sh
+chmod 600 users.json
+bsrn-studio --library ./bsrn-library --users ./users.json --no-browser
+```
+
+Restart Studio after changing the configuration. The CLI binds to **loopback only**. Never expose HTTP Basic authentication over plaintext HTTP on a network. Studio is not a hardened public service. A deployment for geographically distributed stations needs:
+
+- an audited HTTPS reverse proxy or institutional identity integration;
+- access controls on the library;
+- rate and upload limits;
+- backup and recovery;
+- security testing.
+
+## Workspace recovery and backup
+
+- **Delete** (Station Library) removes one exact source version and its review from the active catalogue, after confirming the station, month, filename, hash and revision. Operators can remove only their own station's files; executive reviewers cannot remove files.
+- Removal moves the whole workspace to `<library>/.trash/<workspace-id>-<unique-id>`; data and journal are not erased. To restore it, stop Studio and move the folder back to `<library>/<workspace-id>` (the 64-character prefix), without overwriting an existing workspace.
+- Back up the complete library while Studio is stopped: source files, snapshots, manifests, SQLite journals and, where appropriate, `.trash`.
 
 ## Review semantics
 
