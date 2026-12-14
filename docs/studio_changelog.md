@@ -1,0 +1,51 @@
+# Changelog
+
+## Studio 1.0.0
+
+Major refactoring of the interface around the review workflow: import → monthly analysis → daily QC → finalisation and export. Scientific algorithms, thresholds and flag semantics are unchanged. The `bsrn` package version is unchanged (0.2.1).
+
+### Interface
+
+- New shell and visual identity: navigation rail, compact page header, context bar (station, month, source, revision, validation, save state), one stylesheet built on design tokens.
+- One view per purpose: Station Library, Monthly Overview, Daily QC, Finalize & Export, plus Analysis and Versions.
+- **Monthly Overview** shows month-level results only and fits one screen:
+  - review progress, availability, automatic QC by family and anomalies to review;
+  - a day × family matrix with tests on demand and condensed Missing data and Manual QC groups;
+  - days needing attention and availability per component;
+  - drill-down to the exact anomaly.
+- **Daily QC** has two modes that keep the day, the zoom and the selection:
+  - **Automatic QC** works by exception: the anomaly queue, Override / Restore with a reason, and Mark reviewed & next. The day stays open after its last anomaly so it can be validated, and batch review requires a note.
+  - **Manual QC** offers interval or exact-points selection, variable chips, Reject / Suspect / Note and a ledger of manual flags. Editing a flag is one journaled replacement; deleting it undoes every version.
+- **Selection Inspector** — four contextual columns. The anomaly; the tests with their conditions; the per-variable result in three layers (Automatic, Operator, Final); and the decision.
+- **Context-driven charts:**
+  - variables, references, limits and test quantities follow the focused anomaly and test;
+  - the flag strip has rows per test, family, missing and operator;
+  - a 24-hour navigator; synchronised zoom, cursor and selection;
+  - a resizable inspector.
+- **Finalize & Export** — readiness first, remaining work, QC comparison, and every report and export of the revision.
+
+### Engine and API
+
+- `bsrn.review.flags`: single registry of variables, families and tests (targets identical to upstream masking).
+- Test diagnostics for all families (PPL, ERL, Closure, Diffuse ratio, K-index, Tracker), recomputed with upstream formulas when the workspace was flagged by the installed version; exact parity with upstream flags is tested.
+- `POST /api/action` accepts `replaces` to edit an active operator decision atomically; automatic mode accepts override, confirmation and restore only.
+- `GET /api/day` returns `diagnostics` and the day's manual-flag `ledger` (replacing `bounds`); `GET /api/state` returns the `registry` (replacing `flag_targets`).
+- Projection cache keyed by journal state; returned arrays are copies.
+
+### Removed
+
+- The 1 Hz reference inspector (minute data only), named layout profiles, lasso selection, the Analysis distribution tab and the Settings & Reference view. See [audit](studio_audit.md).
+
+### Compatibility
+
+- Existing workspaces open unchanged; no migration. Journals containing `REVIEW_EVENTS` or edits (`replaces`) cannot be replayed by older Studio releases.
+
+## 0.8 and earlier
+
+- 0.8 separated monthly preview, daily review and publication.
+- 0.7 introduced the visual identity and recoverable deletion.
+- 0.6 added version comparison, instrument health, layouts, neighbouring days, batch reports and solar geometry.
+- 0.5 added the monthly dashboard, filtered queue, layers, final checks and reports.
+- 0.4 clarified missing values and monthly flags.
+- 0.3 added the persistent library, imports/exports and permissions.
+- 0.2 added no-op prevention and exact changed ranges.

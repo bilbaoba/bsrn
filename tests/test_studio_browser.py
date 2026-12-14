@@ -1,0 +1,157 @@
+"""Browser workflow tests of the Studio frontend (headless Chromium via Playwright).
+
+Skipped when Playwright or its Chromium build is not installed. They exercise the
+real ES modules against the real API: navigation, automatic review (override,
+restore, mark reviewed, validate day), manual flags (create, edit, delete) and
+the preservation of zoom and selection across modes, with no console error.
+"""
+import socket
+import threading
+import time
+
+import pytest
+
+pytest.importorskip('fastapi')
+pytest.importorskip('plotly')
+uvicorn = pytest.importorskip('uvicorn')
+sync_api = pytest.importorskip('playwright.sync_api')
+
+from bsrn.studio import create_app
+from bsrn.studio.demo import demo
+
+
+@pytest.fixture(scope='module')
+def browser():
+    with sync_api.sync_playwright() as p:
+        try:
+            b = p.chromium.launch()
+        except Exception as error:  # browser binary or system libraries missing
+            pytest.skip(f'Chromium unavailable: {error}')
+        yield b
+        b.close()
+
+
+@pytest.fixture
+def studio(tmp_path):
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(create_app(demo(tmp_path / 'demo')), host='127.0.0.1', port=port, log_level='warning'))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(200):
+        if server.started:
+            break
+        time.sleep(.05)
+    yield f'http://127.0.0.1:{port}'
+    server.should_exit = True
+    thread.join(10)
+
+
+@pytest.fixture
+def page(browser, studio):
+    pg = browser.new_page(viewport={'width': 1600, 'height': 900}, accept_downloads=True)
+    pg.errors = []
+    pg.on('console', lambda m: m.type == 'error' and pg.errors.append(m.text))
+    pg.on('pageerror', lambda e: pg.errors.append(str(e)))
+    pg.goto(studio + '/#/monthly')
+    pg.wait_for_selector('.matrixCard')
+    yield pg
+    assert pg.errors == []
+    pg.close()
+
+
+def settle(pg, rev=None):
+    if rev is not None:
+        pg.wait_for_function(f"/Revision\\s*r{rev}\\b/i.test(document.querySelector('.contextBar').innerText)")
+    pg.wait_for_function("!document.querySelector('.savedState.busy')")
+    pg.wait_for_timeout(150)
+
+
+def test_every_view_renders(page):
+    for route, selector in [('#/library', '#view .card'), ('#/monthly', '.matrix .cell'), ('#/daily/2026-06-02', '.chart .main-svg'),
+                            ('#/finalize', '.checkList li'), ('#/analysis', '.analysisChart .main-svg'), ('#/versions', '.emptyState, .versionsBody')]:
+        page.evaluate(f'location.hash = "{route}"')
+        page.wait_for_selector(selector)
+
+
+def test_automatic_review_by_exception(page):
+    page.locator('button:has-text("Continue with")').click()
+    insp = page.locator('.inspectorBody')
+    insp.locator('.testRow').first.wait_for()
+    assert page.evaluate('location.hash') == '#/daily/2026-06-02'
+    # Override needs a reason; restore returns to the automatic result.
+    insp.locator('select[aria-label=Reason]').select_option('OTHER')
+    insp.locator('button.override').click(); settle(page, 1)
+    assert 'overridden' in insp.locator('.layers').inner_text()
+    insp.locator('button:has-text("Restore")').click(); settle(page, 2)
+    assert 'overridden' not in insp.locator('.layers').inner_text()
+    # The day cannot be validated while anomalies are open.
+    assert page.locator('button.validate').is_disabled()
+    insp.locator('button:has-text("Mark reviewed & next")').click(); settle(page, 3)
+    insp.locator('button:has-text("Mark reviewed & next")').click(); settle(page, 4)
+    assert page.evaluate('location.hash') == '#/daily/2026-06-02'  # stays to validate
+    page.locator('button.validate').click(); settle(page, 5)
+    assert page.locator('.dayState.validated').is_visible()
+
+
+def test_manual_flag_lifecycle_and_mode_switch(page):
+    page.evaluate('location.hash = "#/daily/2026-06-03"')
+    page.wait_for_selector('.chart .main-svg')
+    page.locator('.dayToolbar button:has-text("3 h")').click()
+    before = page.evaluate('document.querySelector(".chart")._fullLayout.xaxis.range')
+    page.keyboard.press('m')
+    page.wait_for_selector('.inspector .flagForm')
+    assert page.evaluate('document.querySelector(".chart")._fullLayout.xaxis.range') == before
+    insp = page.locator('.inspectorBody')
+    insp.locator('input[aria-label="Start (UTC)"]').fill('10:00')
+    end = insp.locator('input[aria-label="End, exclusive (UTC)"]')
+    end.fill('11:30'); end.dispatch_event('change')
+    insp.locator('button.varChip:has-text("DNI")').click()
+    insp.locator('select[aria-label=Reason]').select_option('SHADING')
+    insp.locator('button.primary').click(); settle(page, 1)
+    ledger = page.locator('.queueItem.ledger')
+    assert ledger.count() == 1 and 'Reject' in ledger.first.inner_text()
+    # Edit: one atomic journal entry replacing the flag.
+    ledger.first.click()
+    insp.locator('.segmented button:has-text("Suspect")').click()
+    insp.locator('button:has-text("Save changes")').click(); settle(page, 2)
+    assert ledger.count() == 1 and 'Suspect' in ledger.first.inner_text()
+    # Selection and variables survive a round trip through the automatic mode.
+    ledger.first.click()
+    page.keyboard.press('Escape'); insp.locator('button:has-text("Whole day")').click()
+    page.keyboard.press('m'); page.keyboard.press('m')
+    page.wait_for_selector('.inspector .flagForm')
+    assert insp.locator('input[aria-label="Start (UTC)"]').input_value() == '00:00'
+    # Delete undoes every version, so the original reject does not come back.
+    ledger.first.click()
+    insp.locator('button:has-text("Delete flag")').click()
+    page.locator('dialog[open] button:has-text("Delete flag")').click(); settle(page, 4)
+    assert ledger.count() == 0
+
+
+def test_manual_flag_on_exact_points(page):
+    page.evaluate('location.hash = "#/daily/2026-06-04"')
+    page.wait_for_selector('.chart .main-svg')
+    page.locator('.dayToolbar button:has-text("1 h")').click()
+    page.keyboard.press('m')
+    page.wait_for_selector('.inspector .flagForm')
+    page.keyboard.press('x')
+    page.wait_for_timeout(300)
+    box = page.locator('.chart .nsewdrag').first.bounding_box()  # main shortwave panel
+    x0, x1 = box['x'] + box['width'] * .40, box['x'] + box['width'] * .45
+    page.mouse.move(x0, box['y'] + 2); page.mouse.down()
+    page.mouse.move(x1, box['y'] + box['height'] - 2, steps=8); page.mouse.up()
+    insp = page.locator('.inspectorBody')
+    insp.locator('h3:has-text("Exact points")').wait_for()
+    insp.locator('select[aria-label=Reason]').select_option('OBSTRUCTION')
+    insp.locator('button.primary').click(); settle(page, 1)
+    entry = page.locator('.queueItem.ledger').first
+    assert 'points' in entry.inner_text()
+    # Editing keeps the exact points (no silent widening to an interval).
+    entry.click()
+    insp.locator('h3:has-text("Editing")').wait_for()
+    assert 'Exact points' in insp.inner_text() or 'minutes picked' in insp.inner_text()
+    insp.locator('.segmented button:has-text("Suspect")').click()
+    insp.locator('button:has-text("Save changes")').click(); settle(page, 2)
+    assert 'points' in page.locator('.queueItem.ledger').first.inner_text()

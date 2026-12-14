@@ -34,9 +34,10 @@ def normalize_missing(frame):
 
 
 def flag_inputs(flag, targets):
-    # QC masking targets and actual test inputs differ for flagKt. See
-    # upstream qc/wrapper.py: kt_limit_test uses GHI only.
-    return ('ghi',) if flag == 'flagKt' else targets
+    # QC masking targets and actual test inputs can differ (flagKt uses GHI
+    # only, see upstream qc/wrapper.py); the flag registry records both.
+    from .flags import TESTS
+    return TESTS[flag]['inputs'] if flag in TESTS else targets
 
 
 def applicable_flags(frame, targets):

@@ -13,15 +13,11 @@ from importlib.metadata import version, PackageNotFoundError
 import numpy as np
 import pandas as pd
 
-from .missing import normalize_missing, applicable_flags
+from collections import OrderedDict
 
-VARIABLES = ('ghi', 'bni', 'dhi', 'lwd', 'temp', 'rh', 'pressure', 'swu', 'lwu', 'net')
-FLAG_TARGETS = {
-    **{f'flag{test}{v.upper()}': (v,) for test in ('PPL', 'ERL') for v in VARIABLES[:4]},
-    **{f: ('ghi', 'bni', 'dhi') for f in ('flag3lowSZA', 'flag3highSZA')},
-    **{f: ('ghi', 'dhi') for f in ('flagKKt', 'flagKlowSZA', 'flagKhighSZA')},
-    **{f: ('ghi', 'bni') for f in ('flagKbKt', 'flagKb', 'flagKt', 'flagTracker')},
-}
+from .missing import normalize_missing, applicable_flags
+from .flags import VARIABLES, FLAG_TARGETS, FAMILIES, family, priority
+
 REASONS = ('TRACKER_MALFUNCTION', 'INSTRUMENT_MALFUNCTION', 'MAINTENANCE', 'SHADING',
            'OBSTRUCTION', 'SOILING', 'ELECTRICAL_NOISE', 'TIMESTAMP_INCONSISTENCY',
            'CALIBRATION_ISSUE', 'NATURAL_VARIABILITY', 'UNEXPLAINED_ANOMALY', 'OTHER')
@@ -134,6 +130,7 @@ class ReviewSession:
             fs = [f for f in self.flags if v in FLAG_TARGETS[f]]
             if fs:
                 self._auto.loc[self._auto[v].eq('NOT_TESTED') & self._qc_flags[fs].notna().any(axis=1), v] = 'GOOD'
+        self._projections = OrderedDict()
         with self._connect() as db:
             if db.execute('SELECT dataset_id FROM metadata').fetchone()[0] != self.manifest['dataset_id']:
                 raise ValueError('Journal belongs to a different dataset')
@@ -175,13 +172,23 @@ class ReviewSession:
         return result
 
     @staticmethod
-    def _active(events):
+    def _toggled(events):
+        """Revision -> active, from UNDO/REDO only."""
         active = {}
         for e in events:
             if e['action'] in ('UNDO', 'REDO'):
                 active[e['target']] = e['action'] == 'REDO'
             else:
                 active[e['revision']] = True
+        return active
+
+    @classmethod
+    def _active(cls, events):
+        """Effective activity: an edited decision is superseded while its edit is not undone."""
+        active = cls._toggled(events)
+        for e in events:
+            if e.get('replaces') and active.get(e['revision']):
+                active[e['replaces']] = False
         return active
 
     def _positions(self, selection):
@@ -210,7 +217,10 @@ class ReviewSession:
             out.update(start=iso(a), end=iso(b))
         return out
 
-    def append(self, action, *, operator, expected_revision, selection=None, reason='', comment='', target=None, day=None, event_id=None, check_digest=None):
+    def append(self, action, *, operator, expected_revision, selection=None, reason='', comment='', target=None, day=None, event_id=None, check_digest=None, review_origin=None, automatic_test=None, event_ids=None, replaces=None):
+        """Append one command. ``replaces`` edits an active decision or note in place:
+        the new decision is computed as if the edited one were absent, and the edited
+        one stays superseded until the edit itself is undone."""
         action = str(action).upper()
         if not isinstance(operator, str) or not operator.strip() or len(operator) > 100:
             raise ValueError('Operator required')
@@ -224,21 +234,58 @@ class ReviewSession:
                 raise Conflict(f'Expected revision {expected_revision}; current revision {rev}')
             e = dict(revision=rev+1, action=action, operator=operator.strip(), reason=reason,
                      comment=comment, created_at=datetime.now(timezone.utc).isoformat())
+            if review_origin not in (None, 'automatic', 'manual'):
+                raise ValueError('Unknown review origin')
+            if review_origin is not None:
+                e['review_origin'] = review_origin
+            inactive = ()
+            if replaces is not None:
+                editable = ('ACCEPT', 'REJECT', 'SUSPECT', 'ANNOTATE')
+                if action not in editable or review_origin == 'automatic':
+                    raise ValueError('Only a manual decision or note can be edited')
+                if type(replaces) is not int or not 1 <= replaces <= rev or events[replaces-1]['action'] not in editable:
+                    raise ValueError('Invalid edited revision')
+                if not self._active(events).get(replaces):
+                    raise ValueError('The edited decision is no longer active')
+                old = events[replaces-1]
+                if (old['action'], old.get('selection'), old.get('reason', ''), old.get('comment', '')) == (
+                        action, self._selection(selection), reason, comment):
+                    raise NoChange('No change to the edited decision')
+                e['replaces'] = replaces
+                inactive = (replaces,)
             if action in DECISIONS:
                 sel = self._selection(selection)
                 if action in ('ACCEPT', 'REJECT', 'SUSPECT') and not reason.strip():
                     raise ValueError('Reason required for scientific decisions')
                 e['selection'] = sel
                 pos = self._positions(sel)
+                auto_scope = None
+                if review_origin == 'automatic':
+                    event = next((q for q in self.queue(events=events) if q['id'] == event_id), None)
+                    if not event or event['priority'] == 'missing':
+                        raise ValueError('Select an automatic QC event (not a source gap)')
+                    if automatic_test is not None and automatic_test not in event['flags']:
+                        raise ValueError('Test does not belong to selected event')
+                    if action not in ('ACCEPT','REJECT','RESET'):
+                        raise ValueError('Automatic mode supports override, confirmation and restore only')
+                    lo, hi = self._raw.index.searchsorted([utc(event['start']),utc(event['end'])])
+                    if not len(pos) or (pos < lo).any() or (pos >= hi).any():
+                        raise ValueError('Selection outside automatic event')
+                    auto_scope = [automatic_test] if automatic_test else event['flags']
+                    e['automatic_event_id'] = event_id
+                    e['automatic_tests'] = auto_scope
                 if action == 'ANNOTATE':
                     if not comment.strip():
                         raise ValueError('Annotation requires a comment')
                     e['affected_cells'] = len(pos)*len(sel['variables'])
                 else:
-                    state, manual = self._projection(events)
+                    state, manual = self._projection(events, inactive)
                     changes = {}
                     for v in sel['variables']:
                         eligible = ~self._missing[v].iloc[pos].to_numpy()
+                        if auto_scope is not None:
+                            fs = [f for f in auto_scope if v in FLAG_TARGETS[f]]
+                            eligible &= self._qc_flags[fs].iloc[pos].eq(1).any(axis=1).to_numpy() if fs else False
                         previous = manual[v].iloc[pos].to_numpy()
                         eligible &= previous != ('' if action == 'RESET' else action)
                         if action == 'SUSPECT':
@@ -256,6 +303,8 @@ class ReviewSession:
                     raise ValueError('Invalid target revision')
                 if self._active(events)[target] != (action == 'UNDO'):
                     raise ValueError('Target already in requested state')
+                if action == 'REDO' and self._toggled(events)[target]:
+                    raise ValueError('This decision was edited; undo the edit to restore it')
                 e['target'] = target
             elif action in ('VALIDATE_DAY', 'REOPEN_DAY'):
                 d = utc(str(day)+'T00:00:00Z')
@@ -275,6 +324,17 @@ class ReviewSession:
                 if q['status'] == desired:
                     raise NoChange('Event already in requested state')
                 e['event_id'] = event_id
+            elif action == 'REVIEW_EVENTS':
+                if not isinstance(event_ids,list) or not event_ids or len(event_ids)>500 or not all(isinstance(k,str) for k in event_ids) or len(set(event_ids))!=len(event_ids):
+                    raise ValueError('Select 1–500 distinct events')
+                queue = {q['id']:q for q in self.queue(events=events)}
+                if any(k not in queue for k in event_ids):
+                    raise ValueError('Unknown anomaly')
+                remaining = [k for k in event_ids if queue[k]['status']!='REVIEWED']
+                if not remaining: raise NoChange('All selected events already reviewed')
+                if not comment.strip(): raise ValueError('Batch review requires a comment')
+                e['event_ids'] = remaining
+                e['review_origin'] = 'automatic'
             elif action == 'ACK_FINAL_CHECK':
                 # Called by the final-check service after verifying the exact warning set.
                 if not comment.strip() or not isinstance(check_digest, str) or len(check_digest) != 64 or any(c not in '0123456789abcdef' for c in check_digest):
@@ -310,10 +370,32 @@ class ReviewSession:
             db.execute('INSERT INTO events VALUES (?,?)',(rev+1,json.dumps(e,allow_nan=False)))
         return e
 
-    def _projection(self, events):
+    def _projection(self, events, inactive=()):
+        """(state, manual) at the end of ``events``; read-only cached frames."""
+        return self._replay(events, inactive)[:2]
+
+    def _replay(self, events, inactive=()):
+        # The journal is append-only: a prefix length and its last event identify
+        # the replayed state. Callers must treat the cached frames as read-only.
+        key = (len(events), json.dumps(events[-1], sort_keys=True) if events else '', tuple(sorted(inactive)))
+        hit = self._projections.get(key)
+        if hit is not None:
+            self._projections.move_to_end(key)
+            return hit
+        result = self._compute_projection(events, set(inactive))
+        self._projections[key] = result
+        while len(self._projections) > 4:
+            self._projections.popitem(last=False)
+        return result
+
+    def _compute_projection(self, events, inactive):
         state = self._auto.copy()
         manual = pd.DataFrame('', index=state.index, columns=state.columns)
+        # Revision whose decision currently defines each manual cell (0 = none).
+        owner = np.zeros(state.shape, dtype=np.int64)
         active = self._active(events)
+        for r in inactive:
+            active[r] = False
         for e in events:
             a = e['action']
             if active.get(e['revision']) and a=='TRANSFER':
@@ -323,6 +405,7 @@ class ReviewSession:
                             col=state.columns.get_loc(v)
                             state.iloc[lo:hi,col]={'ACCEPT':'GOOD','REJECT':'INVALID','SUSPECT':'SUSPECT'}[decision]
                             manual.iloc[lo:hi,col]=decision
+                            owner[lo:hi,col]=e['revision']
                 continue
             if not active.get(e['revision']) or a not in DECISIONS or a == 'ANNOTATE':
                 continue
@@ -342,12 +425,64 @@ class ReviewSession:
                 else:
                     state.iloc[pos, col] = {'ACCEPT':'GOOD','REJECT':'INVALID'}[a]
                 manual.iloc[pos, col] = '' if a == 'RESET' else a
+                owner[pos, col] = 0 if a == 'RESET' else e['revision']
         state[self._missing] = 'MISSING'
         manual[self._missing] = ''
-        return state, manual
+        owner[self._missing.to_numpy()] = 0
+        return state, manual, owner
 
     def states(self, revision=None):
-        return self._projection(self.history(revision))[0]
+        return self._projection(self.history(revision))[0].copy()
+
+    def manual_flags(self, events=None, *, day=None):
+        """Active human decisions and notes, as an editable ledger.
+
+        Each entry is one journal revision with the cells it still defines (a later
+        overlapping decision takes ownership of shared cells). Notes have no cells.
+        ``day`` (YYYY-MM-DD) keeps entries intersecting that UTC day.
+        """
+        events = self.history() if events is None else events
+        _, _, owner = self._replay(events)
+        active = self._active(events)
+        index = self._raw.index
+        lo = hi = None
+        if day is not None:
+            lo = int(index.searchsorted(utc(day+'T00:00:00Z'))); hi = lo + 1440
+        out = []
+        for e in events:
+            a = e['action']
+            if not active.get(e['revision']) or a not in ('ACCEPT', 'REJECT', 'SUSPECT', 'ANNOTATE', 'TRANSFER'):
+                continue
+            entry = dict(revision=e['revision'], action=a, operator=e['operator'], created_at=e['created_at'],
+                         reason=e.get('reason', ''), comment=e.get('comment', ''),
+                         origin='transfer' if a == 'TRANSFER' else e.get('review_origin') or 'legacy',
+                         replaces=e.get('replaces'), automatic_tests=e.get('automatic_tests'))
+            if a == 'ANNOTATE':
+                pos = self._positions(e['selection'])
+                if not len(pos) or (day is not None and not ((pos >= lo) & (pos < hi)).any()):
+                    continue
+                entry.update(variables=e['selection']['variables'], cells=0, runs={},
+                             start=iso(index[pos.min()]), end=iso(index[pos.max()]+pd.Timedelta(minutes=1)),
+                             selection=e['selection'])
+                out.append(entry)
+                continue
+            runs = {}; cells = 0
+            for j, v in enumerate(self.variables):
+                pos = np.flatnonzero(owner[:, j] == e['revision'])
+                if day is not None:
+                    pos = pos[(pos >= lo) & (pos < hi)]
+                cells += len(pos)
+                if len(pos):
+                    split = np.split(pos, np.flatnonzero(np.diff(pos) != 1)+1)
+                    runs[v] = [[iso(index[r[0]]), iso(index[r[-1]]+pd.Timedelta(minutes=1))] for r in split]
+            if not runs:
+                continue
+            starts = [r[0] for rs in runs.values() for r in rs]; ends = [r[1] for rs in runs.values() for r in rs]
+            entry.update(variables=sorted(runs), runs=runs, start=min(starts), end=max(ends),
+                         cells=int(cells),
+                         selection=e.get('selection'))
+            out.append(entry)
+        return out
 
     def effective_data(self, revision=None, *, include_review=True):
         return self._effective(self.history(revision), include_review)
@@ -372,7 +507,16 @@ class ReviewSession:
     def queue(self, revision=None, *, events=None):
         events = self.history(revision) if events is None else events
         active = self._active(events)
-        disposition = {e['event_id']: e['action'] for e in events if active.get(e['revision']) and e['action'] in ('DEFER','REVIEW_EVENT','REOPEN_EVENT','INVESTIGATE_EVENT')}
+        disposition = {}
+        for e in events:
+            if not active.get(e['revision']): continue
+            if e['action'] == 'REVIEW_EVENTS':
+                disposition.update({k:'REVIEW_EVENT' for k in e['event_ids']})
+            elif e['action'] in ('DEFER','REVIEW_EVENT','REOPEN_EVENT','INVESTIGATE_EVENT'):
+                disposition[e['event_id']] = e['action']
+        if hasattr(self, '_queue_geometry'):
+            return [dict(q, flags=list(q['flags']), variables=list(q['variables']),
+                         status={'DEFER':'DEFERRED','REVIEW_EVENT':'REVIEWED','INVESTIGATE_EVENT':'INVESTIGATING'}.get(disposition.get(q['id']),'PENDING')) for q in self._queue_geometry]
         # Contiguous failed minutes (any standard flag), split at midnight.
         mask = self._qc_flags[self.flags].eq(1).any(axis=1).to_numpy() if self.flags else np.zeros(len(self._raw), bool)
         positions = np.flatnonzero(mask)
@@ -385,7 +529,7 @@ class ReviewSession:
             vs = sorted({v for f in fs for v in FLAG_TARGETS[f] if v in self.variables})
             out.append(dict(id=key, day=str(self._raw.index[g[0]].date()), start=iso(self._raw.index[g[0]]),
                             end=iso(self._raw.index[g[-1]]+pd.Timedelta(minutes=1)), flags=fs, variables=vs,
-                            minutes=len(g), priority='critical' if any(f.startswith('flagPPL') or f=='flagTracker' for f in fs) else 'warning',
+                            minutes=len(g), priority=priority(fs),
                             status={'DEFER':'DEFERRED','REVIEW_EVENT':'REVIEWED','INVESTIGATE_EVENT':'INVESTIGATING'}.get(disposition.get(key),'PENDING')))
         # Missing intervals are informational, independently reviewable; they never
         # require a rejection or block a previously validated day. Keep existing
@@ -406,6 +550,7 @@ class ReviewSession:
                 start=self._raw.index.get_loc(utc(e['start']))
                 observed=vals[start:start+e['minutes']]
                 e['observed_ghi_wh_m2']=float(np.nansum(observed)/60) if np.isfinite(observed).any() else None
+        self._queue_geometry = tuple(dict(q, flags=list(q['flags']), variables=list(q['variables'])) for q in out)
         return out
 
     def monthly_quality(self, events=None):
@@ -413,12 +558,8 @@ class ReviewSession:
         events = self.history() if events is None else events
         state, manual = self._projection(events)
         days = self._raw.index.normalize()
-        groups = {}
-        for f in self.flags:
-            family = ('PPL' if f.startswith('flagPPL') else 'ERL' if f.startswith('flagERL')
-                      else 'Closure' if f.startswith('flag3') else 'Tracker' if f == 'flagTracker'
-                      else 'Diffuse ratio' if f in ('flagKKt','flagKlowSZA','flagKhighSZA') else 'K-index')
-            groups.setdefault(family, []).append(f)
+        groups = {name: [f for f in self.flags if family(f) == name] for name in FAMILIES}
+        groups = {name: fs for name, fs in groups.items() if fs}
         def counts(mask):
             return mask.groupby(days).sum().astype(int).tolist()
         def flags_row(name, fs):
@@ -436,7 +577,9 @@ class ReviewSession:
                     rows.append(dict(name=v, kind='partial', counts=counts(partial)))
         for action, kind in [('REJECT','reject'),('ACCEPT','accept'),('SUSPECT','suspect')]:
             rows.append(dict(name=action, kind=kind, counts=counts(manual.eq(action).any(axis=1))))
-        return dict(days=[str(d.date()) for d in days.unique()], minutes=counts(pd.Series(True,index=self._raw.index)), rows=rows, tests=tests)
+        # Condensed groups: unique minutes with any missing component / any human decision.
+        groups = dict(missing=counts(self._missing.any(axis=1)), manual=counts(manual.ne('').any(axis=1)))
+        return dict(days=[str(d.date()) for d in days.unique()], minutes=counts(pd.Series(True,index=self._raw.index)), rows=rows, tests=tests, groups=groups)
 
     def summary(self, events=None):
         events = self.history() if events is None else events
@@ -456,6 +599,8 @@ class ReviewSession:
                 positions = (np.concatenate([np.arange(a,b) for runs in base['changes'].values() for a,b in runs])
                              if 'changes' in base else self._positions(base['selection']))
                 days = set(self._raw.index[positions].strftime('%Y-%m-%d'))
+            elif base['action'] == 'REVIEW_EVENTS':
+                days = {queue_days[k] for k in base['event_ids'] if k in queue_days}
             elif 'event_id' in base and base['event_id'] in queue_days:
                 days = [queue_days[base['event_id']]]
             for d in days: last_edit[d] = e['revision']

@@ -1,28 +1,95 @@
-# Quality Studio (experimental)
+# BSRN Quality Studio 1.0.0 — user and API guide
 
-Quality Studio is an optional local operator interface for a library of UTC station-month workspaces at **one-minute resolution**. Each review session still targets exactly one station-month. The scientific algorithms remain upstream `bsrn`; Studio does not introduce new QC tests or change thresholds.
+Quality Studio is an optional local interface for reviewing **one-minute** BSRN station-to-archive data, one UTC station-month per workspace. The scientific algorithms, thresholds and flag semantics are those of the upstream `bsrn` package: Studio introduces no QC test, no threshold and no new flag. It records operator decisions next to the automatic results, never in place of them.
+
+Studio 1.0.0 is the version of the Studio interface; the `bsrn` package keeps its own version (0.2.1).
 
 ## Install and start
 
 ```sh
 pip install -e '.[studio]'
-bsrn-studio --demo --workspace ./demo-review
-bsrn-studio --library ./bsrn-library
-bsrn-studio run1126.dat.gz --library ./bsrn-library
+bsrn-studio --demo --workspace ./demo-review        # synthetic month, no real observations
+bsrn-studio --library ./bsrn-library                # persistent station library
+bsrn-studio run1126.dat.gz --library ./bsrn-library # import, then open the library
 ```
 
-The demo contains synthetic measurements and injected flags, not actual BSRN observations. The CLI starts a local server bound to `127.0.0.1:8765`; `--port` and `--no-browser` are supported. It does not need a CDN. Optional upstream clear-sky models (`--clear-sky ineichen`, for example) may need network data; by default no clear-sky model is downloaded. The default local owner identity is self-declared. Optional `--users` config enables authenticated station/operator and read-only executive profiles. Do not expose this service directly over a network; use an audited HTTPS deployment.
+The server listens on `127.0.0.1:8765` (`--port`, `--no-browser`). Every asset, Plotly included, is served locally: no CDN, no network. An optional upstream clear-sky model (`--clear-sky ineichen`) may need network data; none is downloaded by default. Profiles, authentication and recovery are described in the README.
 
 ## Workflow
 
-1. Select a UTC day in the calendar. Orange days have outstanding flagged events. Review all days visually, including days without flags. The flag queue groups consecutive failed minutes, split at midnight; it is not an instrument-failure diagnosis.
-2. Select an event to zoom and prefill target variables. The daily overview also supports a box selection for zoom. Choose raw, effective, or before/after; toggle available reference curves and extrema. Automatic flag rows and manual action rows are independent.
-3. Click a measurement, box/lasso exact plotted timestamps, select flagged minutes, choose the entire day, or enter a half-open interval `[start,end)`. Selecting a curve **does not** implicitly choose the target variable; explicitly check target variables. All selected timestamps apply to all checked variables. The inspector reports the number of cells, failing flags and effective states. Missing cells cannot be reinstated.
-4. Select a reason and enter a note as appropriate. Reject, accept, suspect, reset, or annotate. Accept explicitly overrides automatic rejection; suspect never reinstates already-invalid values. Reset restores the automatic decision for the selected cells. Mark the event reviewed separately, or defer it. This separation is intentional: changing one variable does not certify every flagged variable in an event.
-5. Validate a day only after inspection and resolution of every flagged event. A subsequent relevant decision or reversal invalidates the day validation. Marking an event reviewed does not imply the values have been accepted. Deferred events prevent day validation.
-6. Download the cleaned BSRN archive (`.dat` or `.dat.gz`), CSV, original archive or JSON journal; explicitly confirm a draft when review is incomplete. The CSV keeps original automatic flags and adds effective status/manual decision columns. The JSON journal includes dataset identity, QC version and configuration. Store the workspace together with any exported artifact.
+The navigation rail follows the four steps of the work, then two read-only tools. Each view has one purpose.
 
-Keyboard shortcuts: `A` accept, `R` reject, `S` suspect, `N/P` next/previous event, `V` validate day, `B/L` box/lasso, left/right day navigation, Escape clear selection, Ctrl/Cmd-Z undo, Ctrl/Cmd-Shift-Z redo. Shortcuts are inactive when editing a form input.
+| View | Purpose | Edits data |
+| --- | --- | --- |
+| 1. **Station Library** | Import `.dat`/`.dat.gz` files, find and open a station-month version, delete (recoverable). | No |
+| 2. **Monthly Overview** | Month-level results only: review progress, availability, automatic QC by family, anomalies to review, flag distribution per day, days needing attention, availability per component. Every cell drills down to the day. | No |
+| 3. **Daily QC** | Review automatic results by exception and declare manual flags on one UTC day. | Yes |
+| 4. **Finalize & Export** | Final check, readiness, remaining work, revision-pinned reports and exports, batch reports. | Acknowledgement only |
+| Analysis | Closure scatter, day comparison, solar geometry, instrument health. | No |
+| Versions | Compare two source versions of a station-month and transfer compatible decisions. | Transfer only |
+
+A context bar under the page title shows the station, month, source file (hover the ⓘ for QC mode, upstream version and hashes), journal revision, validated share and save state.
+
+### Monthly Overview
+
+The view fits one desktop screen. The flag distribution matrix has one column per UTC day and, by default, one row per test family (PPL, ERL, Closure, Diffuse ratio, K-index, Tracker); **Show tests** expands it to individual tests. Missing data and Manual QC are condensed into one row each and expand on demand (missing per variable and missing statistics; rejected, suspect, overrides). Colour depth is the share of affected minutes; hatched cells were not evaluable. A click on a cell opens the day on the first anomaly of that family or test. **Continue with …** resumes on the first open anomaly of the next day to review, critical first.
+
+### Daily QC — Automatic QC mode
+
+Automatic results are accepted by default. The operator acts only by exception.
+
+- The **anomaly queue** (side panel) lists the open anomalies of the day or month; **N/P** or the arrows of the inspector move between them. Opening an anomaly zooms on it and selects its variables.
+- The charts follow the context: an anomaly shows the variables its tests need, the test limits and references and, for the combined tests, the test quantity (closure ratio, k, kb/kt, tracker indices) with its limits. Limits are recomputed only when the workspace was flagged by the installed upstream version (`qc_mode=upstream`, same `bsrn` version); they reproduce the upstream flags exactly (tested) and are explanatory, never new flags. Without them, a closure residual is shown.
+- The flag strip shows one row per test of the anomaly and one **Final** row per target variable. Without a focused anomaly it shows one row per family, Missing and Operator.
+- The **Selection Inspector** shows four columns:
+  - the anomaly and its stepper;
+  - the tests, each with its condition and failed minutes (click one to focus it);
+  - the result per variable, distinguishing **Automatic** (flagged), **Operator** (overridden, confirmed) and **Final** (excluded, kept);
+  - the decision.
+- **Override** keeps cells flagged by the tests, with a required reason. **Restore** returns to the automatic result. Both are limited to the anomaly, and to the drawn selection if there is one.
+- **Mark reviewed & next** records that the anomaly was examined, without changing data. After the last one, the day stays open so that it can be validated. **Mark all … reviewed** requires a scientific note and is one reversible journal entry.
+- **Validate day** stays disabled while non-missing anomalies are open. Source gaps are informational and do not block it.
+
+### Daily QC — Manual QC mode
+
+Switching mode with **M** keeps the day, the zoom and the selection.
+
+- Select an **interval** (tool B, drag on the chart, or type start/end, end exclusive), or **exact points** (tool X: draw a box around the samples to flag; the variables of the picked samples are selected). With exact points, the flag applies to every picked minute for each chosen variable.
+- Choose the variables, then the flag: **Reject**, **Suspect** or **Note**. A reason is required for Reject and Suspect; a Note requires text and does not change data. Accepting data flagged by an automatic test is done in Automatic mode (Override).
+- The **Manual flags** list (side panel) is the ledger of the day. Selecting an entry loads it into the inspector:
+  - **Save changes** replaces it with one journaled edit (same scope, or a new one);
+  - **Delete flag** undoes it. An edited flag is undone version by version, so that the previous version does not come back. Every version remains in the journal.
+
+The plotted layer (raw, after automatic QC, final, raw vs final) and the additional panels (longwave, temperature, humidity, pressure…) are chosen in the Series menu. The splitter between the charts and the inspector can be dragged (double-click resets); both side panel and inspector can be collapsed. Layout preferences are browser-local.
+
+### Keyboard
+
+| Key | Action |
+| --- | --- |
+| N / P | Next / previous anomaly |
+| Enter | Primary action of the inspector (mark reviewed & next, apply, validate) |
+| O | Override (automatic mode) |
+| R | Restore (automatic mode) / Reject (manual mode) |
+| S | Suspect (manual mode) |
+| M | Switch Automatic QC / Manual QC |
+| Z / B / X | Zoom / interval / exact points (manual mode) |
+| ← / → | Previous / next day |
+| V | Validate day |
+| Esc | Clear the selection |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo the last journal action |
+| ? | Help |
+
+Shortcuts are disabled while typing in a form field.
+
+## Review semantics
+
+Three layers are always distinct:
+
+1. **Automatic result** — upstream flags mapped to their target variables exactly like `mask_failed_irradiance(flag_remove=False)`. A flag whose required input is missing is not applied.
+2. **Operator decision** — journal entries: `ACCEPT` (override), `REJECT`, `SUSPECT`, `RESET` (restore), `ANNOTATE`, `TRANSFER`, with operator, time, reason, comment and exact cells.
+3. **Final flag** — the replay of the journal over the automatic result: the latest active decision wins per cell. Missing source values stay missing.
+
+Event status (`REVIEW_EVENT`, `REVIEW_EVENTS`, `INVESTIGATE_EVENT`, `DEFER`, `REOPEN_EVENT`) and day validation (`VALIDATE_DAY`, `REOPEN_DAY`) never change measurement validity. A later decision on a validated day invalidates its validation.
 
 ## Python interface
 
@@ -31,100 +98,52 @@ from bsrn import BSRNDataset
 from bsrn.studio import Studio
 from bsrn.review import ReviewSession
 
-# Fresh source: the adapter copies the dataset and rebuilds its unmasked cache.
 ds = BSRNDataset.from_file('run1126.dat.gz')
 studio = Studio.from_dataset(ds, './review-run1126')
 studio.run()
 
-# Later, or in a notebook; no web dependencies needed for review engine.
-s = ReviewSession.open('./review-run1126')
-raw = s.raw_data()
-final = s.effective_data()
-old = s.effective_data(revision=0)
+s = ReviewSession.open('./review-run1126')     # no web dependency
+raw, final = s.raw_data(), s.effective_data()
 log = s.history()
-
-# Reject exactly five minutes of DNI; BSRN upstream uses column name bni.
-e = s.append('REJECT', operator='reviewer', expected_revision=len(log),
-    reason='TRACKER_MALFUNCTION', comment='Confirmed with closure plot',
-    selection={'start':'2026-11-10T09:45:00Z',
-               'end':'2026-11-10T09:50:00Z', 'variables':['bni']})
-s.append('UNDO', operator='reviewer', expected_revision=e['revision'], target=e['revision'])
+e = s.append('REJECT', operator='reviewer', expected_revision=len(log), review_origin='manual',
+             reason='TRACKER_MALFUNCTION', comment='Confirmed with closure plot',
+             selection={'start': '2026-11-10T09:45:00Z', 'end': '2026-11-10T09:50:00Z', 'variables': ['bni']})
+s.append('SUSPECT', operator='reviewer', expected_revision=e['revision'], review_origin='manual',
+         reason='TRACKER_MALFUNCTION', selection=e['selection'], replaces=e['revision'])   # edit
+ledger = s.manual_flags(day='2026-11-10')
 ```
 
-To start with a custom DataFrame, use `ReviewSession.create(path, frame, 'RUN')`. The input needs a timezone-aware unique minute-aligned `DatetimeIndex`, one UTC month, numeric columns with upstream names (`ghi`, `bni`, `dhi`, `lwd`, etc.) and QC flags from `run_qc`. Normalize missing-value sentinels to NaN yourself first. Add available `ghi_avg`, `ghi_min`, `ghi_max`, `ghi_std` (and equivalent columns for the other components) if you have them. No statistics are invented. The frame is reindexed to the whole UTC calendar month, so absent timestamps are represented as missing. For intentionally untested data pass `qc_mode='none'` explicitly. `NOT_TESTED` means no flag was available for that variable/instant; binary upstream pass flags do not distinguish pass vs not applicable.
+`ReviewSession.create(path, frame, 'RUN')` accepts a timezone-aware, unique, minute-aligned UTC month with upstream column names (`ghi`, `bni`, `dhi`, `lwd`, …) and flags from `run_qc`; missing sentinels must already be NaN. Pass `qc_mode='upstream'` when the flags were computed by the installed `bsrn` (this enables test diagnostics), `qc_mode='none'` for untested data. Selections are half-open intervals (`start`, `end`) or exact minutes (`points`), with variables.
 
-The automatic baseline mirrors the component mapping of upstream `mask_failed_irradiance(flag_remove=False)`, without modifying raw data. All failed flags initially mark their mapped component invalid. Combined tests indicate inconsistency, not proof of which instrument is faulty; use the plots and operator decisions to resolve this. A manual reject masks the mean and any associated minute min/max/std values together. The original source and flags are preserved. No one-second aggregation is implemented.
+The flag registry `bsrn.review.flags` is the single description of tests used by the engine, the API and the interface: family, label, target variables (identical to upstream masking, tested), required inputs and condition text.
 
-For upstream LR0100 integration:
+## HTTP API (1.0.0 changes)
 
-```python
-record = s.to_lr0100()  # constructs upstream LR0100 model
-# Use the upstream record formatter and station-to-archive workflow.
-# This is not a full station-to-archive file with all metadata records.
-```
+- `GET /api/state` adds `registry` (families, tests, variables) and `diagnostics` (whether test limits can be recomputed); `flag_targets` is replaced by the registry.
+- `GET /api/day/{day}` adds `diagnostics` (per test: condition, references and limits, test quantities) and `ledger` (active manual flags of the day with origin, revision, cells and exact runs). The previous `bounds` field is removed.
+- `POST /api/action` accepts `replaces` (revision of an active `ACCEPT`/`REJECT`/`SUSPECT`/`ANNOTATE` decision to edit, for operator decisions only). Unchanged edits are rejected with `NO_CHANGE`. In automatic mode (`review_origin=automatic`) only `ACCEPT`, `REJECT` and `RESET` are accepted.
 
-The LR0100 adapter is based on the 0.2.1 public model API, but must be tested with actual upstream archive files before publication. CSV export is implemented and tested; full BSRN archive rewriting is available in library mode with an attached original archive (see README and upstream validation limitations). Parquet can be written by callers with `final.to_parquet(...)` when pyarrow is installed.
+The other endpoints are unchanged: library, import, monthly overview, final check and acknowledgement, reports, exports, history, versions and transfer, analysis tools, batch reports. Every POST requires the session token; permissions are enforced by the server.
 
-## Persistence and deterministic replay
+## Persistence and replay
 
-- `manifest.json`: schema, station, UTC range, upstream version, QC parameters, dataset UUID and snapshot SHA-256.
-- `snapshot.npz`: immutable numeric snapshot including raw values, derived context and original automatic flags; NumPy loads it with `allow_pickle=False`. No pickled objects. File checksum checked on reopening.
-- `review.sqlite`: append-only events with revisions, time, operator, reason, comment and exact selection. SQLite triggers prevent normal update/delete operations. Transactions use `BEGIN IMMEDIATE` and optimistic expected-revision checking to avoid silent conflicting edits.
+- `manifest.json`: schema, station, UTC range, upstream version, QC mode and parameters, dataset UUID, snapshot SHA-256.
+- `snapshot.npz`: immutable numeric snapshot (raw values, derived context, original automatic flags), loaded with `allow_pickle=False` and checksummed.
+- `review.sqlite`: append-only events with revision, time, operator, reason, comment, exact selection and changed cell ranges. Triggers forbid update and delete; writes use `BEGIN IMMEDIATE` and an expected revision.
 
-Decisions are replayed in original revision order. Latest active decision wins per cell. UNDO and REDO append new events targeting original decisions, and do not delete history. A restored older decision does not override a newer active decision. An annotation is non-destructive. The project is local, not cryptographically signed or tamper-proof against filesystem administrators. Copy the workspace after closing the application for a consistent backup. Treat the snapshot and journal as one unit. New automatic QC runs require a new workspace: the implementation does not automatically rebase decisions onto changed inputs.
+Replay follows revision order. `UNDO`/`REDO` append events; an edit (`replaces`) deactivates the edited decision while it is active itself. Recent projections are cached by journal state and are never exposed for mutation. Back up a workspace (snapshot and journal together) while Studio is stopped. New journal actions (`REVIEW_EVENTS`, `replaces`) cannot be replayed by older Studio releases: do not downgrade a workspace that contains them.
 
-## Scope and known limitations
+## Scope and limitations
 
-This is an experimental PR candidate, not an officially endorsed BSRN workflow. One station-month per workspace, one minute, single local operator. The original BSRNDataset core is not patched. The web UI uses FastAPI and locally served Plotly.js; it sends at most one day of original minute samples, so no resampling algorithm is needed. The monthly flags heatmap counts unique failed/missing/reviewed minutes per day and category. Source gaps are grouped separately as informational events. There is deterministic priority triage, a station library, authenticated profiles, and an archive rewriter; no custom merge tolerance, external station comparison, user layout presets or distributed collaboration. These are reasonable follow-ups after validating the core workflow.
+Minute data only; one station-month per workspace; a local, single-process service (optimistic revision checks, not distributed concurrency). Combined tests indicate an inconsistency between components, not which instrument is faulty. The final archive requires the original source file and passing structural and round-trip checks; drafts require explicit confirmation. Studio is not an officially endorsed BSRN workflow; validation on real station archives remains the operator's responsibility.
 
 ## Tests
 
 ```sh
-pip install -e '.[studio]'
-pip install pytest httpx
-pytest -q tests/test_studio_review.py tests/test_studio_api.py
+pip install -e '.[studio]' pytest httpx
+pytest -q                              # engine, API, library, quality, evidence parity
+pip install playwright && playwright install chromium
+pytest -q tests/test_studio_browser.py # browser workflows (skipped without Chromium)
 ```
 
-An upstream mapping parity test runs only when `bsrn.qc.wrapper` is importable. Additional release gates: run the existing upstream suite, validate on real station archives, verify cross-platform wheel contents and complete browser end-to-end testing (point/box/lasso selection, zoom, keyboard shortcuts, save/restore, error handling). The local engine/API tests are not scientific validation of any QC algorithms.
-
-### v0.2: no-op prevention and partial overlap
-
-The first explicit manual decision confirms or overrides automatic QC. Repeating the same decision is rejected at the engine level without a new revision. For mixed selections only changed, nonmissing measurement cells are recorded in `changes`, a mapping of variable to half-open integer ranges in the immutable monthly snapshot. `selection` records the original intent, `affected_cells` records the actual changed cell count. Replay honors the exact ranges, so undoing an older action cannot be defeated by an overlapping redundant request. Legacy schema-1 events without `changes` replay with their original semantics. Keep the updated engine with any workspace containing new events. Event resolution and measurement-level decisions are distinct; a previously reviewed event can be reopened. Annotations require a nonempty note.
-
-## v0.3 station library
-
-- Import accepts complete standard monthly minute grids, requiring LR0001 and LR0100. LR0300/LR4000 are validated when present; unknown logical records are preserved unchanged, not certified. Files with missing timestamp rows must first be repaired by the producer using explicit BSRN missing values (no silent timestamp shifts).
-- Each source is content-addressed by station/month and decompressed SHA-256; different revisions are distinct workspaces. Original bytes are retained, and numeric missing codes are converted to NaN field by field before automated QC. The catalogue summary cache is derived from journal revisions, not authoritative.
-- `Download` uses existing upstream record serialization, applies effective QC state and preserves unrelated metadata. LR0100 and LR0300 are the editable records; LR4000 and other blocks are carried through unchanged. The source LR0001 version is not incremented automatically. The application does not submit data to AWI.
-- Read-only executive and station-scoped operator access is enforced by the API, including history, raw source and exports. The optional authenticated profile configuration uses salted PBKDF2 hashes. Local CLI profiles do not protect against direct filesystem access.
-- Graph axes have equal domains and the flag matrix always includes the same rows within a workspace/configuration. Layout depends on viewport and visible variables, not day contents.
-
-## v0.4 missing-data semantics
-
-Source missing values use the field-specific BSRN sentinel from `LR_SPECS`; they are normalized to NaN in the review view. The original station archive and snapshot on disk are not modified during reopening. `ReviewSession.flag_data()` provides the applicability-filtered flags, whereas `raw_data()` retains the upstream binary flags. A missing required input suppresses use of a flag in the automatic decision and anomaly queue, not its stored evidence. In monthly flags, each row counts unique minutes of its category; all percentages use 1,440 UTC minutes as denominator, and hover displays the number of minutes with usable flag inputs. Missing statistics (min/max/std) are counted separately from missing means. Original missing fields remain unchanged in a clean archive unless an otherwise present component is explicitly rejected as a whole.
-
-The changed grouping may leave historical event references without a current anomaly; they are retained for audit. Re-examine the queue after upgrading older workspaces.
-
-## Monthly overview, review layers and final check (v0.5)
-
-See the [Studio README section](../README.md#interactive-quality-review--bsrn-studio-bsrnstudio) for the workflow and authentication configuration. Monthly and daily summaries distinguish original measurements, the automatic baseline (revision zero) and effective reviewed values. Availability denominators include all expected one-minute cells. Reported irradiation is partial observed energy (Wh/m²), not a full-day reconstruction. The new queue can filter and sort by priority, day/month, test, variable, status, duration or observed GHI; GHI is a proxy for investigation priority only. `INVESTIGATE_EVENT` changes workflow state but not measurement validity. Missing gaps are optional informational events; unlike unresolved automatic anomalies, they do not prevent day validation.
-
-Final check is independent of the UI. Structural errors, unresolved automatic anomalies and unvalidated days block final archive export. Warnings require a justification tied to check evidence and the current revision; a subsequent journal event makes the acknowledgement stale. Post-QC reruns the upstream tests with the saved configuration on retained data where possible; the existing applicability-filtered flags cannot distinguish all upstream pass/not-applicable cases. A different upstream version is flagged. Draft archives must still be structurally valid. ReportLab PDF and standalone HTML reports describe a pinned revision, with component metrics, daily availability, outstanding automatic anomalies, audit trail and provenance. They can be downloaded before validation as progress reports.
-
-## Scientific workspaces and version migration (v0.6)
-
-The navigation separates Library, Overview, Review, Analysis, Versions and Reports & batch. Layout preferences are browser-local and never enter the audit journal. In Analysis, choose a UTC day overlay, solar geometry, health trends or existing scatter/statistics/flags. Diagnostics are read-only; click a solar point or use Review selection to return to the editor.
-
-The version service compares full stored minute rows (NaN equals NaN), QC provenance, snapshot schema and original metadata blocks (LR0001 version number excepted). Only compatible effective manual decisions, with no target manual decision, can be transferred; the exact per-variable minute runs and source workspace/revision/digest are stored in one atomic TRANSFER event. Changed source measurements are never replaced. This event is reversible and invalidates affected day approvals. A source must have original archive metadata to be eligible. Comparison and transfer are restricted to the same station and month. New QC algorithms with temporal context beyond the stored row require a separate transfer compatibility review.
-
-### New API endpoints
-
-- `GET /api/versions?workspace=TARGET&source=SOURCE&source_revision=N&revision=M` — compare immutable snapshots and preview transfer.
-- `GET /api/versions/day?workspace=TARGET&source=SOURCE&source_revision=N&revision=M&day=YYYY-MM-DD&variable=ghi` — source and target mean overlays and difference.
-- `POST /api/versions/transfer?workspace=TARGET` — source, source_revision, revision, digest, operator. Server verifies expected revisions, role and evidence; records one event.
-- `GET /api/neighbouring?workspace=ID&revision=N&days=YYYY-MM-DD,YYYY-MM-DD&variable=ghi&layer=effective` — up to seven days.
-- `GET /api/solar?workspace=ID&revision=N&day=YYYY-MM-DD&scope=day&variable=ghi&layer=raw` — solar angles, selected component, applicable flags and optional clear-sky ratio.
-- `GET /api/instrument-health?workspace=ID` — one source version per month for the selected station.
-- `POST /api/batch/reports` — JSON `{"items":[{"id":"WORKSPACE_ID","revision":0}],"format":"html"}`; ZIP of up to 24 revision-pinned reports.
-
-All POST requests require the existing Studio session token. The authenticated operator identity is enforced by the server. Existing source archives remain immutable. The new journal event cannot be replayed by old Studio releases, so do not downgrade after migration.
+See [architecture](studio_architecture.md), [audit](studio_audit.md), [changelog](studio_changelog.md) and [test report](studio_test_report.md).

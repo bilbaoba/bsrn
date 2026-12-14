@@ -3,10 +3,17 @@ from pathlib import Path
 import json
 import secrets
 import gzip
+import asyncio
+import mimetypes
 
 import numpy as np
 import pandas as pd
 from bsrn.review.session import Conflict, NoChange, REASONS, iso, utc
+from bsrn.review.flags import registry
+
+# Windows registries sometimes map .js to text/plain, which browsers refuse for ES modules.
+for _type, _ext in (('text/javascript', '.js'), ('text/css', '.css'), ('image/webp', '.webp')):
+    mimetypes.add_type(_type, _ext)
 
 
 def create_app(session=None, *, library=None, profiles=None):
@@ -19,9 +26,11 @@ def create_app(session=None, *, library=None, profiles=None):
     from .quality import monthly_overview, component_stats, final_check
     from .reports import report_data, html_report, pdf_report
     from starlette.concurrency import run_in_threadpool
-    app = FastAPI(title='BSRN Quality Studio', docs_url=None, redoc_url=None, openapi_url=None)
+    from . import __version__
+    app = FastAPI(title='BSRN Quality Studio', version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     assets = Path(__file__).parent / 'assets'
     token = secrets.token_urlsafe(32)
+    library_gate = asyncio.Lock()
     app.mount('/assets', StaticFiles(directory=str(assets)), name='assets')
 
     @app.middleware('http')
@@ -34,9 +43,14 @@ def create_app(session=None, *, library=None, profiles=None):
             request.state.library=await run_in_threadpool(profiles.authenticate,request.headers.get('authorization',''))
             if request.state.library is None:
                 return JSONResponse({'error':'Authentication required'},status_code=401,headers={'WWW-Authenticate':'Basic realm="BSRN Studio"','Cache-Control':'no-store'})
-        if request.method == 'POST' and request.headers.get('x-studio-token') != token:
+        if request.method in ('POST','PUT','PATCH','DELETE') and request.headers.get('x-studio-token') != token:
             return JSONResponse({'error':'Invalid session token'}, status_code=403)
-        response = await call_next(request)
+        # Prevent concurrent library writes/reads from racing with workspace removal.
+        if request.state.library is not None and request.url.path.startswith('/api/'):
+            async with library_gate:
+                response = await call_next(request)
+        else:
+            response = await call_next(request)
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         return response
@@ -188,6 +202,15 @@ def create_app(session=None, *, library=None, profiles=None):
         return dict(token=token,legacy=False,role=library.role,station=library.station,
                     writable=library.writable(),operator=library.operator,workspaces=library.catalogue())
 
+    @app.delete('/api/library/{workspace_id}')
+    def delete_workspace(workspace_id: str, request: Request, revision: int, dataset_id: str):
+        library=request.state.library
+        if library is None or not library.writable(): raise Forbidden('Deletion not permitted')
+        current=request.query_params.get('workspace')
+        result=library.delete(workspace_id, expected_revision=revision, dataset_id=dataset_id)
+        result['current_deleted'] = workspace_id == current
+        return result
+
     @app.post('/api/import')
     async def upload(request: Request, files: list[UploadFile] = File(...)):
         library=request.state.library
@@ -230,16 +253,20 @@ def create_app(session=None, *, library=None, profiles=None):
     def index(): return FileResponse(assets/'index.html')
 
     @app.get('/plotly.js')
-    def plotly(): return Response(get_plotlyjs(),media_type='application/javascript')
+    def plotly(): return Response(get_plotlyjs(),media_type='text/javascript',headers={'Cache-Control':'max-age=86400'})
 
     @app.get('/api/state')
     def state(request: Request):
         library=request.state.library
         session=workspace(request)
         events = session.history(); active = session._active(events)
+        from . import __version__
+        from .evidence import available
         return dict(manifest=session.manifest, revision=len(events), variables=session.variables,
-                    flags=session.flags, reasons=REASONS, days=session.summary(events),
-                    queue=session.queue(events=events), monthly_quality=session.monthly_quality(events), history=[dict(e,active=active.get(e['revision'])) for e in events], token=token, writable=library is None or library.writable())
+                    flags=session.flags, registry=registry(session.flags, session.variables), diagnostics=available(session.manifest),
+                    reasons=REASONS, days=session.summary(events), queue=session.queue(events=events),
+                    monthly_quality=session.monthly_quality(events), history=[dict(e,active=active.get(e['revision'])) for e in events],
+                    token=token, writable=library is None or library.writable(), version=__version__)
 
     @app.get('/api/day/{day}')
     def day_data(day: str, request: Request):
@@ -247,11 +274,15 @@ def create_app(session=None, *, library=None, profiles=None):
         start = utc(day+'T00:00:00Z'); end=start+pd.Timedelta(days=1)
         if start not in session._raw.index: raise ValueError('Day outside workspace')
         events=session.history(); raw=session._raw.loc[(session._raw.index>=start)&(session._raw.index<end)]
-        eff=session._effective(events).loc[raw.index]; states,manual=session._projection(events)
-        auto=session._effective([], include_review=False).loc[raw.index]
+        states,manual=session._projection(events)
+        # Only materialize means for the requested day; do not copy all monthly statistics.
+        eff=raw[session.variables].mask(states.loc[raw.index].isin(['INVALID','MISSING']))
+        auto=raw[session.variables].mask(session._auto.loc[raw.index].isin(['INVALID','MISSING']))
         comparison=component_stats(raw[session.variables],auto[session.variables],eff[session.variables],manual.loc[raw.index])
         def columns(df): return {c: json.loads(df[c].replace([np.inf,-np.inf],np.nan).to_json(orient='values',double_precision=15)) for c in df}
-        return dict(revision=len(events),time=[iso(t) for t in raw.index],raw=columns(raw),effective=columns(eff[session.variables]),
+        from .evidence import diagnostics
+        return dict(revision=len(events),day=day,time=[iso(t) for t in raw.index],raw=columns(raw),effective=columns(eff[session.variables]),
+                    diagnostics=diagnostics(raw,session.manifest,session.flags), ledger=session.manual_flags(events,day=day),
                     qc_flags=columns(session._qc_flags.loc[raw.index]), states=columns(states.loc[raw.index]),manual=columns(manual.loc[raw.index]), automatic=columns(auto[session.variables]), comparison=comparison)
 
     @app.post('/api/action')
@@ -259,7 +290,7 @@ def create_app(session=None, *, library=None, profiles=None):
         library=request.state.library
         session=workspace(request,write=True)
         body=await request.json()
-        allowed={'action','operator','expected_revision','selection','reason','comment','target','day','event_id'}
+        allowed={'action','operator','expected_revision','selection','reason','comment','target','day','event_id','event_ids','review_origin','automatic_test','replaces'}
         if not isinstance(body,dict) or not {'action','operator','expected_revision'} <= body.keys() or not body.keys() <= allowed:
             raise ValueError('Invalid action payload')
         if str(body['action']).upper()=='ACK_FINAL_CHECK': raise ValueError('Use final check acknowledgement endpoint')

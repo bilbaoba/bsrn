@@ -16,6 +16,8 @@ def serve(session=None, port=8765, open_browser=True, *, library=None, profiles=
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
+    from . import __version__
+    p.add_argument('--version',action='version',version='BSRN Studio '+__version__)
     p.add_argument('source',nargs='?',help='BSRN .dat.gz or existing workspace')
     p.add_argument('--workspace',type=Path)
     p.add_argument('--library',type=Path,help='Persistent station/month library (default ~/.bsrn/studio)')

@@ -55,4 +55,4 @@ where = ["src"]
 bsrn-studio = "bsrn.studio.cli:main"
 
 [tool.setuptools.package-data]
-"bsrn.studio" = ["assets/*.html", "assets/*.css", "assets/*.js"]
+"bsrn.studio" = ["assets/*.html", "assets/css/*.css", "assets/js/*.js", "assets/js/*/*.js", "assets/img/*.webp"]

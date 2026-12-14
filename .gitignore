@@ -33,6 +33,7 @@ tmp_plot_*.py
 # Keep offline correctness checks; exclude local test data.
 /tests/*
 !/tests/test_correctness.py
+!/tests/test_studio_*.py
 
 # Sphinx
 docs/_build/

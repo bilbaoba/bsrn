@@ -81,7 +81,7 @@ class Library:
             if not self.permitted(m['station']): continue
             summary=self._catalogue_summary(p,m)
             meta=json.loads((p/'source.json').read_text()) if (p/'source.json').exists() else {}
-            rows.append(dict(id=p.name,station=m['station'],station_name=meta.get('station_name',m['station']),month=m['start'][:7],filename=meta.get('filename','Legacy workspace'),source_version=meta.get('source_version'),revision=summary['revision'],days=summary['days'],validated=summary['validated'],pending=summary['pending'],archive=bool(meta),content_sha256=meta.get('content_sha256'),imported_at=m['created_at']))
+            rows.append(dict(id=p.name,dataset_id=m['dataset_id'],station=m['station'],station_name=meta.get('station_name',m['station']),month=m['start'][:7],filename=meta.get('filename','Legacy workspace'),source_version=meta.get('source_version'),revision=summary['revision'],days=summary['days'],validated=summary['validated'],pending=summary['pending'],archive=bool(meta),content_sha256=meta.get('content_sha256'),imported_at=m['created_at']))
         return sorted(rows,key=lambda x:(x['station'],x['month'],x['imported_at']),reverse=False)
 
     def import_archive(self,name,payload):
@@ -125,3 +125,21 @@ class Library:
                 with sqlite3.connect(s.root/'review.sqlite') as src, sqlite3.connect(stage/'review.sqlite') as dest: src.backup(dest)
                 ReviewSession.open(stage); stage.rename(self.root/key)
         return key
+
+    def delete(self,key,*,expected_revision,dataset_id):
+        """Remove a review from the catalogue; retain the complete workspace for recovery."""
+        from uuid import uuid4
+        from bsrn.review.session import Conflict
+        with self.lock:
+            session=self.get(key,write=True)
+            manifest=session.manifest
+            if manifest['dataset_id'] != dataset_id or len(session.history()) != expected_revision:
+                raise Conflict('Workspace changed; refresh the library before removing it')
+            target=self.root/key
+            trash=self.root/'.trash'
+            if trash.is_symlink(): raise ValueError('Unsafe recovery directory')
+            trash.mkdir(exist_ok=True,mode=0o700)
+            tomb=trash/(key+'-'+uuid4().hex)
+            target.rename(tomb)
+            self._open.cache_clear()
+            return dict(id=key,station=manifest['station'],dataset_id=dataset_id,deleted=True,recovery=tomb.name)
