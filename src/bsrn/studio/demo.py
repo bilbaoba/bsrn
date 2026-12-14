@@ -13,7 +13,7 @@ def demo(workspace):
     bni = 930*cloud*daylight; dhi = (80+140*(1-cloud))*mu
     ghi = bni*mu+dhi
     df = pd.DataFrame(dict(ghi=ghi,bni=bni,dhi=dhi,lwd=365+12*np.sin(h/24*2*np.pi),
-                           zenith=np.degrees(np.arccos(mu)),ghi_clear=1010*mu,bni_clear=930*daylight),index=idx)
+                           zenith=np.degrees(np.arccos(np.sin((h-2)/12*np.pi))),azimuth=(h*15+30)%360,ghi_clear=1010*mu,bni_clear=930*daylight),index=idx)
     for v in ('ghi','bni','dhi','lwd'):
         df[v+'_avg']=df[v]; df[v+'_min']=df[v]-2; df[v+'_max']=df[v]+2; df[v+'_std']=1.2
     for flag in ('flagPPLGHI','flagERLGHI','flag3lowSZA','flagTracker'):

@@ -69,6 +69,81 @@ def create_app(session=None, *, library=None, profiles=None):
         if lib is None or not (s.root/'source.json').is_file(): return None
         return lambda: lib.source(request.query_params.get('workspace'))
 
+    from .analysis import compare_versions, transfer_versions, instrument_month, neighbouring, solar
+
+    @app.get('/api/versions')
+    def versions(request: Request, source: str, source_revision: int, revision: int):
+        lib=request.state.library
+        if lib is None: raise ValueError('Library required')
+        return compare_versions(lib,source,request.query_params.get('workspace'),source_revision,revision)[0]
+
+    @app.get('/api/versions/day')
+    def version_day(request: Request, source: str, source_revision: int, revision: int, day: str, variable: str):
+        lib=request.state.library
+        if lib is None: raise ValueError('Library required')
+        target=workspace(request); old=lib.get(source)
+        if source==request.query_params.get('workspace') or any(old.manifest[k]!=target.manifest[k] for k in ('station','start','end')):
+            raise ValueError('Choose distinct versions of the same station and UTC month')
+        if variable not in set(old.variables)|set(target.variables): raise ValueError('Unknown component')
+        old.history(source_revision); target.history(revision)
+        start=utc(day+'T00:00:00Z')
+        if start not in target._raw.index: raise ValueError('Day outside workspace')
+        a=neighbouring(old,source_revision,[day],variable,'raw')['days'][0] if variable in old.variables else {'values':[None]*1440}
+        b=neighbouring(target,revision,[day],variable,'raw')['days'][0] if variable in target.variables else {'values':[None]*1440}
+        return dict(day=day,variable=variable,source=a['values'],target=b['values'],delta=[y-x if x is not None and y is not None else None for x,y in zip(a['values'],b['values'])])
+
+    @app.post('/api/versions/transfer')
+    async def transfer(request: Request):
+        lib=request.state.library
+        if lib is None: raise ValueError('Library required')
+        body=await request.json()
+        if not isinstance(body,dict) or set(body)!={'source','source_revision','revision','digest','operator'}: raise ValueError('Invalid transfer payload')
+        return await run_in_threadpool(transfer_versions,lib,body['source'],request.query_params.get('workspace'),body['source_revision'],body['revision'],body['digest'],lib.operator or body['operator'])
+
+    @app.get('/api/instrument-health')
+    def health(request: Request):
+        s=workspace(request); lib=request.state.library
+        if lib is None: return dict(months=[instrument_month(s,len(s.history()))])
+        current=request.query_params.get('workspace'); chosen={}
+        for row in lib.catalogue():
+            if row['station']==s.manifest['station']:
+                chosen[row['month']]=row
+        row=next(x for x in lib.catalogue() if x['id']==current); chosen[row['month']]=row
+        return dict(months=[dict(instrument_month(lib.get(x['id']),x['revision']),id=x['id'],filename=x['filename'],hash=(x['content_sha256'] or x['id'])[:12]) for x in sorted(chosen.values(),key=lambda x:x['month'])])
+
+    @app.get('/api/neighbouring')
+    def neighbours(request: Request, revision: int, days: str, variable: str, layer: str='raw'):
+        s=workspace(request); s.history(revision)
+        return neighbouring(s,revision,days.split(','),variable,layer)
+
+    @app.get('/api/solar')
+    def solar_data(request: Request, revision: int, day: str, scope: str='day', variable: str='ghi', layer: str='raw'):
+        s=workspace(request); s.history(revision)
+        return solar(s,revision,day,scope,variable,layer)
+
+    @app.post('/api/batch/reports')
+    async def batch_reports(request: Request):
+        import io, zipfile
+        lib=request.state.library
+        if lib is None: raise ValueError('Library required')
+        body=await request.json()
+        if not isinstance(body,dict) or set(body)!={'items','format'} or body['format'] not in ('html','pdf') or not isinstance(body['items'],list) or not 1<=len(body['items'])<=24: raise ValueError('Select 1–24 workspaces and a report format')
+        def generate():
+            selected=[]; seen=set()
+            for item in body['items']:
+                if not isinstance(item,dict) or set(item)!={'id','revision'} or not isinstance(item['id'],str) or type(item['revision']) is not int or item['id'] in seen: raise ValueError('Invalid or duplicate workspace')
+                seen.add(item['id']); s=lib.get(item['id']); events=s.history(item['revision']); selected.append((item,s,events))
+            out=io.BytesIO()
+            with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
+                for item,s,events in selected:
+                    meta=lib.source(item['id'])[0] if (s.root/'source.json').exists() else None
+                    r=report_data(s,events,meta); fmt=body['format']; name=f"{r['station'].lower()}-{r['month']}-{item['id'][:12]}-r{item['revision']}.{fmt}"
+                    z.writestr(name,html_report(r) if fmt=='html' else pdf_report(r))
+                z.writestr('manifest.json',json.dumps(body,indent=2))
+            return out.getvalue()
+        result=await run_in_threadpool(generate)
+        return Response(result,media_type='application/zip',headers={'Content-Disposition':'attachment; filename="bsrn-quality-reports.zip"'})
+
     @app.get('/api/monthly-overview')
     def overview(request: Request, revision: int):
         s=workspace(request)

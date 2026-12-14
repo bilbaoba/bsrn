@@ -110,3 +110,21 @@ The changed grouping may leave historical event references without a current ano
 See the [Studio README section](../README.md#interactive-quality-review--bsrn-studio-bsrnstudio) for the workflow and authentication configuration. Monthly and daily summaries distinguish original measurements, the automatic baseline (revision zero) and effective reviewed values. Availability denominators include all expected one-minute cells. Reported irradiation is partial observed energy (Wh/m²), not a full-day reconstruction. The new queue can filter and sort by priority, day/month, test, variable, status, duration or observed GHI; GHI is a proxy for investigation priority only. `INVESTIGATE_EVENT` changes workflow state but not measurement validity. Missing gaps are optional informational events; unlike unresolved automatic anomalies, they do not prevent day validation.
 
 Final check is independent of the UI. Structural errors, unresolved automatic anomalies and unvalidated days block final archive export. Warnings require a justification tied to check evidence and the current revision; a subsequent journal event makes the acknowledgement stale. Post-QC reruns the upstream tests with the saved configuration on retained data where possible; the existing applicability-filtered flags cannot distinguish all upstream pass/not-applicable cases. A different upstream version is flagged. Draft archives must still be structurally valid. ReportLab PDF and standalone HTML reports describe a pinned revision, with component metrics, daily availability, outstanding automatic anomalies, audit trail and provenance. They can be downloaded before validation as progress reports.
+
+## Scientific workspaces and version migration (v0.6)
+
+The navigation separates Library, Overview, Review, Analysis, Versions and Reports & batch. Layout preferences are browser-local and never enter the audit journal. In Analysis, choose a UTC day overlay, solar geometry, health trends or existing scatter/statistics/flags. Diagnostics are read-only; click a solar point or use Review selection to return to the editor.
+
+The version service compares full stored minute rows (NaN equals NaN), QC provenance, snapshot schema and original metadata blocks (LR0001 version number excepted). Only compatible effective manual decisions, with no target manual decision, can be transferred; the exact per-variable minute runs and source workspace/revision/digest are stored in one atomic TRANSFER event. Changed source measurements are never replaced. This event is reversible and invalidates affected day approvals. A source must have original archive metadata to be eligible. Comparison and transfer are restricted to the same station and month. New QC algorithms with temporal context beyond the stored row require a separate transfer compatibility review.
+
+### New API endpoints
+
+- `GET /api/versions?workspace=TARGET&source=SOURCE&source_revision=N&revision=M` — compare immutable snapshots and preview transfer.
+- `GET /api/versions/day?workspace=TARGET&source=SOURCE&source_revision=N&revision=M&day=YYYY-MM-DD&variable=ghi` — source and target mean overlays and difference.
+- `POST /api/versions/transfer?workspace=TARGET` — source, source_revision, revision, digest, operator. Server verifies expected revisions, role and evidence; records one event.
+- `GET /api/neighbouring?workspace=ID&revision=N&days=YYYY-MM-DD,YYYY-MM-DD&variable=ghi&layer=effective` — up to seven days.
+- `GET /api/solar?workspace=ID&revision=N&day=YYYY-MM-DD&scope=day&variable=ghi&layer=raw` — solar angles, selected component, applicable flags and optional clear-sky ratio.
+- `GET /api/instrument-health?workspace=ID` — one source version per month for the selected station.
+- `POST /api/batch/reports` — JSON `{"items":[{"id":"WORKSPACE_ID","revision":0}],"format":"html"}`; ZIP of up to 24 revision-pinned reports.
+
+All POST requests require the existing Studio session token. The authenticated operator identity is enforced by the server. Existing source archives remain immutable. The new journal event cannot be replayed by old Studio releases, so do not downgrade after migration.

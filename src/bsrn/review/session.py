@@ -287,12 +287,43 @@ class ReviewSession:
             db.execute('INSERT INTO events VALUES (?,?)', (e['revision'], json.dumps(e, allow_nan=False)))
         return e
 
+    def transfer(self, plan, *, operator, expected_revision, evidence):
+        """Append a verified migration as one reversible transaction (internal service)."""
+        if not isinstance(operator,str) or not operator.strip() or len(operator)>100:
+            raise ValueError('Operator required')
+        with self._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            events=self._read(db); rev=len(events)
+            if rev!=expected_revision: raise Conflict('Target revision changed; preview again')
+            state,manual=self._projection(events); changes={}
+            for action,variables in plan.items():
+                if action not in ('ACCEPT','REJECT','SUSPECT'): raise ValueError('Invalid transfer action')
+                for v,runs in variables.items():
+                    if v not in self.variables: raise ValueError('Invalid transfer variable')
+                    for a,b in runs:
+                        if not 0<=a<b<=len(state) or self._missing[v].iloc[a:b].any() or manual[v].iloc[a:b].ne('').any():
+                            raise Conflict('Target selection no longer eligible')
+                        if action=='SUSPECT' and state[v].iloc[a:b].eq('INVALID').any(): raise Conflict('Target contains rejected cells')
+                        changes.setdefault(v,[]).append([a,b])
+            if not changes: raise NoChange('No compatible decisions')
+            e=dict(revision=rev+1,action='TRANSFER',operator=operator.strip(),reason='VERSION_TRANSFER',comment=f"Compatible effective manual decisions from {evidence['source_id']} at r{evidence['source_revision']}; event dispositions and day approvals not copied.",created_at=datetime.now(timezone.utc).isoformat(),selection=dict(start=self.manifest['start'],end=self.manifest['end'],variables=sorted(changes)),changes=changes,transfers=plan,provenance=evidence,affected_cells=sum(b-a for runs in changes.values() for a,b in runs))
+            db.execute('INSERT INTO events VALUES (?,?)',(rev+1,json.dumps(e,allow_nan=False)))
+        return e
+
     def _projection(self, events):
         state = self._auto.copy()
         manual = pd.DataFrame('', index=state.index, columns=state.columns)
         active = self._active(events)
         for e in events:
             a = e['action']
+            if active.get(e['revision']) and a=='TRANSFER':
+                for decision,variables in e['transfers'].items():
+                    for v,runs in variables.items():
+                        for lo,hi in runs:
+                            col=state.columns.get_loc(v)
+                            state.iloc[lo:hi,col]={'ACCEPT':'GOOD','REJECT':'INVALID','SUSPECT':'SUSPECT'}[decision]
+                            manual.iloc[lo:hi,col]=decision
+                continue
             if not active.get(e['revision']) or a not in DECISIONS or a == 'ANNOTATE':
                 continue
             sel = e['selection']; pos = self._positions(sel); vs = sel['variables']

@@ -77,6 +77,15 @@ bsrn-studio --library ./bsrn-library --adopt ./review-run1126
 
 Legacy workspaces without their original archive support review, CSV and reports, but cannot produce a complete station-to-archive file. To preserve reproducibility, back up the complete library while Studio is stopped, including source files, snapshots, manifests and SQLite journals. See [the Studio guide](docs/quality_studio.md) for the API, keyboard shortcuts, scientific assumptions, and current limitations.
 
+#### Workspaces (Studio v0.6)
+
+- **Library** — find source versions by station, month, filename or hash; reopen any review or import multiple archives.
+- **Overview** — monthly availability, flag distribution and progress.
+- **Review** — the three-column editor, stable panel heights, keyboard shortcuts and reversible audit history. **Layout** stores visible panels, ordering, colours, fixed Y ranges and named profiles locally in the browser, per operator and station; these preferences do not change the scientific data.
+- **Analysis** — compare up to seven days within the selected UTC month on the same UTC clock; inspect solar elevation/azimuth with the original, automatic or effective layer; browse closure, distributions and monthly flags. The solar explorer uses saved solar geometry or upstream `get_solar_position` when station coordinates are available. Missing geometry is reported, not invented. Instrument health summarizes one version per imported month (latest import except the explicitly selected current month), with availability, automatic failures, retained daytime P99, nocturnal offset (shortwave, zenith >= 96 degrees), daytime closure (zenith <= 75 degrees), and positive constant runs >= 10 minutes. These metrics are diagnostics, not new QC tests or confirmed faults.
+- **Versions** — compare two immutable snapshots for the same station and UTC month. Preview changed means/statistics, recovered or lost cells and per-day overlays. Transfer only currently effective manual ACCEPT/REJECT/SUSPECT decisions where the full stored minute context, archive metadata (except LR0001 source version), snapshot schema and QC provenance match and the destination has no manual decision. Explicit confirmation creates one atomic `TRANSFER` event with source ID, revision and comparison digest, reversible via Undo/Redo. Changed or unavailable context, legacy sources without original metadata, annotations, day approvals and event dispositions are not transferred. Review these separately. Transfers are always subject to station permissions.
+- **Reports & batch** — import up to 24 archives per request (automatic QC runs at initial import), generate up to 24 revision-pinned HTML or PDF reports in one ZIP with a manifest. Identical archives reuse their existing review; no batch operation silently accepts, rejects or finalizes measurements. Executive users can read and export reports but cannot transfer or import.
+
 #### Access profiles and authentication
 
 By default Studio is a **trusted local owner** with access to every imported station. To restrict an individual local invocation, or start a read-only executive view:
