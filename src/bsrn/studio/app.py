@@ -1,0 +1,159 @@
+"""Local-only API, serving all graphical assets without external CDNs."""
+from pathlib import Path
+import json
+import secrets
+
+import numpy as np
+import pandas as pd
+from bsrn.review.session import Conflict, NoChange, REASONS, iso, utc
+
+
+def create_app(session=None, *, library=None, profiles=None):
+    from fastapi import FastAPI, Request, UploadFile, File
+    from fastapi.responses import FileResponse, JSONResponse, Response
+    from fastapi.staticfiles import StaticFiles
+    from plotly.offline import get_plotlyjs
+    from .library import Forbidden
+    from .archives import MAX_BYTES, clean_archive
+    from starlette.concurrency import run_in_threadpool
+    app = FastAPI(title='BSRN Quality Studio', docs_url=None, redoc_url=None, openapi_url=None)
+    assets = Path(__file__).parent / 'assets'
+    token = secrets.token_urlsafe(32)
+    app.mount('/assets', StaticFiles(directory=str(assets)), name='assets')
+
+    @app.middleware('http')
+    async def local_guard(request, call_next):
+        host = request.headers.get('host','').split(':')[0]
+        if host not in ('127.0.0.1','localhost','testserver'):
+            return JSONResponse({'error':'Local access only'}, status_code=403)
+        request.state.library=library
+        if profiles is not None:
+            request.state.library=await run_in_threadpool(profiles.authenticate,request.headers.get('authorization',''))
+            if request.state.library is None:
+                return JSONResponse({'error':'Authentication required'},status_code=401,headers={'WWW-Authenticate':'Basic realm="BSRN Studio"','Cache-Control':'no-store'})
+        if request.method == 'POST' and request.headers.get('x-studio-token') != token:
+            return JSONResponse({'error':'Invalid session token'}, status_code=403)
+        response = await call_next(request)
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        return response
+
+    @app.exception_handler(ValueError)
+    async def invalid(request, exc):
+        return JSONResponse({'error':str(exc)},status_code=400)
+
+    @app.exception_handler(NoChange)
+    async def no_change(request, exc):
+        return JSONResponse({'error':str(exc), 'code':'NO_CHANGE'},status_code=422)
+
+    @app.exception_handler(Conflict)
+    async def conflict(request, exc):
+        return JSONResponse({'error':str(exc)},status_code=409)
+
+    @app.exception_handler(Forbidden)
+    async def forbidden(request, exc):
+        return JSONResponse({'error':str(exc)},status_code=403)
+
+    def workspace(request, write=False):
+        library=request.state.library
+        if library is None:
+            if session is None: raise ValueError('No workspace')
+            return session
+        return library.get(request.query_params.get('workspace'),write=write)
+
+    @app.get('/api/library')
+    def catalogue(request: Request):
+        library=request.state.library
+        if library is None:
+            return dict(token=token,legacy=True,role='owner',writable=True,workspaces=[])
+        return dict(token=token,legacy=False,role=library.role,station=library.station,
+                    writable=library.writable(),operator=library.operator,workspaces=library.catalogue())
+
+    @app.post('/api/import')
+    async def upload(request: Request, files: list[UploadFile] = File(...)):
+        library=request.state.library
+        if library is None or not library.writable(): raise Forbidden('Import not permitted')
+        if len(files)>24: raise ValueError('Import at most 24 files at once')
+        results=[]
+        for f in files:
+            try:
+                payload=await f.read(MAX_BYTES+1)
+                result=await run_in_threadpool(library.import_archive,f.filename,payload)
+                results.append(result)
+            except (ValueError, Forbidden, OSError, ImportError) as exc:
+                results.append(dict(filename=f.filename,status='rejected',error=str(exc)))
+            finally: await f.close()
+        return dict(results=results)
+
+    @app.get('/api/archive')
+    def export_archive(request: Request, revision: int, draft: bool = False, format: str = 'gz'):
+        library=request.state.library
+        if library is None: raise ValueError('Import the original archive in the library first')
+        s=workspace(request); events=s.history(revision)
+        if format not in ('dat','gz','original'): raise ValueError('Unknown archive format')
+        meta,payload=library.source(request.query_params.get('workspace'))
+        if format=='original':
+            name=meta['filename']; result=payload
+        else:
+            if not draft and not all(d['validated'] for d in s.summary(events)):
+                raise ValueError('Not all days validated; export explicitly as draft')
+            result=clean_archive(s,meta['filename'],payload,revision,compressed=format=='gz')
+            name=meta['filename'].lower().removesuffix('.gz')+('.gz' if format=='gz' else '')
+        # BSRN filenames must remain canonical for the upstream reader; draft/revision
+        # are communicated by the UI and response headers, not by corrupting the filename.
+        return Response(result,media_type='application/gzip' if name.lower().endswith('.gz') else 'application/octet-stream',headers={'Content-Disposition':f'attachment; filename="{name}"','X-BSRN-Revision':str(revision),'X-BSRN-Draft':str(draft).lower()})
+
+    @app.get('/')
+    def index(): return FileResponse(assets/'index.html')
+
+    @app.get('/plotly.js')
+    def plotly(): return Response(get_plotlyjs(),media_type='application/javascript')
+
+    @app.get('/api/state')
+    def state(request: Request):
+        library=request.state.library
+        session=workspace(request)
+        events = session.history(); active = session._active(events)
+        return dict(manifest=session.manifest, revision=len(events), variables=session.variables,
+                    flags=session.flags, reasons=REASONS, days=session.summary(events),
+                    queue=session.queue(events=events), monthly_quality=session.monthly_quality(events), history=[dict(e,active=active.get(e['revision'])) for e in events], token=token, writable=library is None or library.writable())
+
+    @app.get('/api/day/{day}')
+    def day_data(day: str, request: Request):
+        session=workspace(request)
+        start = utc(day+'T00:00:00Z'); end=start+pd.Timedelta(days=1)
+        if start not in session._raw.index: raise ValueError('Day outside workspace')
+        events=session.history(); raw=session._raw.loc[(session._raw.index>=start)&(session._raw.index<end)]
+        eff=session._effective(events).loc[raw.index]; states,manual=session._projection(events)
+        def columns(df): return {c: json.loads(df[c].replace([np.inf,-np.inf],np.nan).to_json(orient='values',double_precision=15)) for c in df}
+        return dict(revision=len(events),time=[iso(t) for t in raw.index],raw=columns(raw),effective=columns(eff[session.variables]),
+                    qc_flags=columns(session._qc_flags.loc[raw.index]), states=columns(states.loc[raw.index]),manual=columns(manual.loc[raw.index]))
+
+    @app.post('/api/action')
+    async def action(request: Request):
+        library=request.state.library
+        session=workspace(request,write=True)
+        body=await request.json()
+        allowed={'action','operator','expected_revision','selection','reason','comment','target','day','event_id'}
+        if not isinstance(body,dict) or not {'action','operator','expected_revision'} <= body.keys() or not body.keys() <= allowed:
+            raise ValueError('Invalid action payload')
+        if library is not None and library.operator: body['operator']=library.operator
+        try: return session.append(**body)
+        except (KeyError,TypeError) as e: raise ValueError('Malformed action') from e
+
+    @app.get('/api/export.csv')
+    def export_csv(request: Request, revision: int, draft: bool = False):
+        session=workspace(request)
+        events=session.history(revision)
+        if revision != len(events): raise ValueError('Unknown revision')
+        if not draft and not all(d['validated'] for d in session.summary(events)):
+            raise ValueError('Not all days validated; export explicitly as draft')
+        df=session._effective(events)
+        return Response(df.to_csv(index_label='timestamp'),media_type='text/csv',headers={'Content-Disposition':f'attachment; filename="bsrn-r{revision}.csv"'})
+
+    @app.get('/api/history.json')
+    def export_history(request: Request):
+        session=workspace(request)
+        return JSONResponse(dict(manifest=session.manifest,events=session.history()),headers={'Content-Disposition':'attachment; filename="review-history.json"'})
+
+    return app

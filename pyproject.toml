@@ -30,6 +30,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+studio = [
+    "fastapi>=0.110,<1",
+    "uvicorn>=0.23,<1",
+    "plotly>=5.18,<7",
+    "python-multipart>=0.0.20,<1",
+]
+
 viz = [
     "plotnine",
     "matplotlib",
@@ -42,3 +49,9 @@ viz = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[project.scripts]
+bsrn-studio = "bsrn.studio.cli:main"
+
+[tool.setuptools.package-data]
+"bsrn.studio" = ["assets/*.html", "assets/*.css", "assets/*.js"]
