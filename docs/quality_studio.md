@@ -63,7 +63,7 @@ record = s.to_lr0100()  # constructs upstream LR0100 model
 # This is not a full station-to-archive file with all metadata records.
 ```
 
-The LR0100 adapter is based on the 0.2.1 public model API, but must be tested with actual upstream archive files before publication. CSV export is implemented and tested; full BSRN archive rewriting is intentionally not automated. Parquet can be written by callers with `final.to_parquet(...)` when pyarrow is installed.
+The LR0100 adapter is based on the 0.2.1 public model API, but must be tested with actual upstream archive files before publication. CSV export is implemented and tested; full BSRN archive rewriting is available in library mode with an attached original archive (see README and upstream validation limitations). Parquet can be written by callers with `final.to_parquet(...)` when pyarrow is installed.
 
 ## Persistence and deterministic replay
 
@@ -75,7 +75,7 @@ Decisions are replayed in original revision order. Latest active decision wins p
 
 ## Scope and known limitations
 
-This is an experimental PR candidate, not an officially endorsed BSRN workflow. One station-month per workspace, one minute, single local operator. The original BSRNDataset core is not patched. The web UI uses FastAPI and locally served Plotly.js; it sends at most one day of original minute samples, so no resampling algorithm is needed. The monthly flags heatmap counts events containing a flag, not failed samples. No automatic gap anomaly detection beyond missing-state inspection; no custom priority scoring or merge tolerance; no external station comparison, user layout presets, authentication, concurrent collaboration or full archive rewriter. These are reasonable follow-ups after validating the core workflow.
+This is an experimental PR candidate, not an officially endorsed BSRN workflow. One station-month per workspace, one minute, single local operator. The original BSRNDataset core is not patched. The web UI uses FastAPI and locally served Plotly.js; it sends at most one day of original minute samples, so no resampling algorithm is needed. The monthly flags heatmap counts unique failed/missing/reviewed minutes per day and category. Source gaps are grouped separately as informational events. There is deterministic priority triage, a station library, authenticated profiles, and an archive rewriter; no custom merge tolerance, external station comparison, user layout presets or distributed collaboration. These are reasonable follow-ups after validating the core workflow.
 
 ## Tests
 
@@ -104,3 +104,9 @@ The first explicit manual decision confirms or overrides automatic QC. Repeating
 Source missing values use the field-specific BSRN sentinel from `LR_SPECS`; they are normalized to NaN in the review view. The original station archive and snapshot on disk are not modified during reopening. `ReviewSession.flag_data()` provides the applicability-filtered flags, whereas `raw_data()` retains the upstream binary flags. A missing required input suppresses use of a flag in the automatic decision and anomaly queue, not its stored evidence. In monthly flags, each row counts unique minutes of its category; all percentages use 1,440 UTC minutes as denominator, and hover displays the number of minutes with usable flag inputs. Missing statistics (min/max/std) are counted separately from missing means. Original missing fields remain unchanged in a clean archive unless an otherwise present component is explicitly rejected as a whole.
 
 The changed grouping may leave historical event references without a current anomaly; they are retained for audit. Re-examine the queue after upgrading older workspaces.
+
+## Monthly overview, review layers and final check (v0.5)
+
+See the [Studio README section](../README.md#interactive-quality-review--bsrn-studio-bsrnstudio) for the workflow and authentication configuration. Monthly and daily summaries distinguish original measurements, the automatic baseline (revision zero) and effective reviewed values. Availability denominators include all expected one-minute cells. Reported irradiation is partial observed energy (Wh/m²), not a full-day reconstruction. The new queue can filter and sort by priority, day/month, test, variable, status, duration or observed GHI; GHI is a proxy for investigation priority only. `INVESTIGATE_EVENT` changes workflow state but not measurement validity. Missing gaps are optional informational events; unlike unresolved automatic anomalies, they do not prevent day validation.
+
+Final check is independent of the UI. Structural errors, unresolved automatic anomalies and unvalidated days block final archive export. Warnings require a justification tied to check evidence and the current revision; a subsequent journal event makes the acknowledgement stale. Post-QC reruns the upstream tests with the saved configuration on retained data where possible; the existing applicability-filtered flags cannot distinguish all upstream pass/not-applicable cases. A different upstream version is flagged. Draft archives must still be structurally valid. ReportLab PDF and standalone HTML reports describe a pinned revision, with component metrics, daily availability, outstanding automatic anomalies, audit trail and provenance. They can be downloaded before validation as progress reports.

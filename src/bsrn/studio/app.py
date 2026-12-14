@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import secrets
+import gzip
 
 import numpy as np
 import pandas as pd
@@ -15,6 +16,8 @@ def create_app(session=None, *, library=None, profiles=None):
     from plotly.offline import get_plotlyjs
     from .library import Forbidden
     from .archives import MAX_BYTES, clean_archive
+    from .quality import monthly_overview, component_stats, final_check
+    from .reports import report_data, html_report, pdf_report
     from starlette.concurrency import run_in_threadpool
     app = FastAPI(title='BSRN Quality Studio', docs_url=None, redoc_url=None, openapi_url=None)
     assets = Path(__file__).parent / 'assets'
@@ -61,6 +64,47 @@ def create_app(session=None, *, library=None, profiles=None):
             return session
         return library.get(request.query_params.get('workspace'),write=write)
 
+    def archive_source(request, s):
+        lib=request.state.library
+        if lib is None or not (s.root/'source.json').is_file(): return None
+        return lambda: lib.source(request.query_params.get('workspace'))
+
+    @app.get('/api/monthly-overview')
+    def overview(request: Request, revision: int):
+        s=workspace(request)
+        return monthly_overview(s,s.history(revision))
+
+    @app.get('/api/final-check')
+    def readiness(request: Request, revision: int):
+        s=workspace(request)
+        result,_=final_check(s,s.history(revision),archive_source(request,s))
+        return result
+
+    @app.post('/api/final-ack')
+    async def acknowledge(request: Request):
+        s=workspace(request,write=True)
+        lib=request.state.library
+        body=await request.json()
+        if not isinstance(body,dict) or set(body)!={'expected_revision','comment','operator','check_digest'}:
+            raise ValueError('Invalid acknowledgement payload')
+        if body['expected_revision']!=len(s.history()): raise Conflict('Current revision changed; rerun final check')
+        events=s.history(body['expected_revision'])
+        result,_=await run_in_threadpool(final_check,s,events,archive_source(request,s))
+        if result['blocked'] or not result['warnings'] or result['acknowledged'] or result['check_digest']!=body['check_digest']:
+            raise ValueError('Acknowledgement not applicable; rerun final check')
+        return s.append('ACK_FINAL_CHECK',operator=(lib.operator if lib and lib.operator else body['operator']),
+                        expected_revision=body['expected_revision'],comment=body['comment'],check_digest=result['check_digest'])
+
+    @app.get('/api/report')
+    def report(request: Request, revision: int, format: str='html'):
+        s=workspace(request); events=s.history(revision)
+        if format not in ('html','pdf'): raise ValueError('Unknown report format')
+        source=archive_source(request,s); meta=source()[0] if source else None
+        r=report_data(s,events,meta)
+        body=html_report(r) if format=='html' else pdf_report(r)
+        filename=f"{r['station'].lower()}-{r['month']}-r{revision}-quality-report.{format}"
+        return Response(body,media_type='text/html' if format=='html' else 'application/pdf',headers={'Content-Disposition':f'attachment; filename="{filename}"','X-BSRN-Revision':str(revision)})
+
     @app.get('/api/library')
     def catalogue(request: Request):
         library=request.state.library
@@ -95,9 +139,13 @@ def create_app(session=None, *, library=None, profiles=None):
         if format=='original':
             name=meta['filename']; result=payload
         else:
-            if not draft and not all(d['validated'] for d in s.summary(events)):
-                raise ValueError('Not all days validated; export explicitly as draft')
-            result=clean_archive(s,meta['filename'],payload,revision,compressed=format=='gz')
+            if not draft:
+                check,raw=final_check(s,events,archive_source(request,s))
+                if not check['archive_ready']:
+                    raise ValueError('Final export blocked: run Final quality check, resolve blockers and acknowledge scientific warnings, or explicitly export a draft')
+                result=gzip.compress(raw,mtime=0) if format=='gz' else raw
+            else:
+                result=clean_archive(s,meta['filename'],payload,revision,compressed=format=='gz')
             name=meta['filename'].lower().removesuffix('.gz')+('.gz' if format=='gz' else '')
         # BSRN filenames must remain canonical for the upstream reader; draft/revision
         # are communicated by the UI and response headers, not by corrupting the filename.
@@ -125,9 +173,11 @@ def create_app(session=None, *, library=None, profiles=None):
         if start not in session._raw.index: raise ValueError('Day outside workspace')
         events=session.history(); raw=session._raw.loc[(session._raw.index>=start)&(session._raw.index<end)]
         eff=session._effective(events).loc[raw.index]; states,manual=session._projection(events)
+        auto=session._effective([], include_review=False).loc[raw.index]
+        comparison=component_stats(raw[session.variables],auto[session.variables],eff[session.variables],manual.loc[raw.index])
         def columns(df): return {c: json.loads(df[c].replace([np.inf,-np.inf],np.nan).to_json(orient='values',double_precision=15)) for c in df}
         return dict(revision=len(events),time=[iso(t) for t in raw.index],raw=columns(raw),effective=columns(eff[session.variables]),
-                    qc_flags=columns(session._qc_flags.loc[raw.index]), states=columns(states.loc[raw.index]),manual=columns(manual.loc[raw.index]))
+                    qc_flags=columns(session._qc_flags.loc[raw.index]), states=columns(states.loc[raw.index]),manual=columns(manual.loc[raw.index]), automatic=columns(auto[session.variables]), comparison=comparison)
 
     @app.post('/api/action')
     async def action(request: Request):
@@ -137,6 +187,7 @@ def create_app(session=None, *, library=None, profiles=None):
         allowed={'action','operator','expected_revision','selection','reason','comment','target','day','event_id'}
         if not isinstance(body,dict) or not {'action','operator','expected_revision'} <= body.keys() or not body.keys() <= allowed:
             raise ValueError('Invalid action payload')
+        if str(body['action']).upper()=='ACK_FINAL_CHECK': raise ValueError('Use final check acknowledgement endpoint')
         if library is not None and library.operator: body['operator']=library.operator
         try: return session.append(**body)
         except (KeyError,TypeError) as e: raise ValueError('Malformed action') from e

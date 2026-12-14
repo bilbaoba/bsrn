@@ -210,7 +210,7 @@ class ReviewSession:
             out.update(start=iso(a), end=iso(b))
         return out
 
-    def append(self, action, *, operator, expected_revision, selection=None, reason='', comment='', target=None, day=None, event_id=None):
+    def append(self, action, *, operator, expected_revision, selection=None, reason='', comment='', target=None, day=None, event_id=None, check_digest=None):
         action = str(action).upper()
         if not isinstance(operator, str) or not operator.strip() or len(operator) > 100:
             raise ValueError('Operator required')
@@ -264,17 +264,24 @@ class ReviewSession:
                 validated = next(x['validated'] for x in self.summary(events) if x['day'] == day)
                 if validated == (action == 'VALIDATE_DAY'):
                     raise NoChange('Day already in requested state')
-                if action == 'VALIDATE_DAY' and any(x['status'] != 'REVIEWED' for x in self.queue(events=events) if x['day'] == day):
+                if action == 'VALIDATE_DAY' and any(x['status'] != 'REVIEWED' and x['priority'] != 'missing' for x in self.queue(events=events) if x['day'] == day):
                     raise ValueError('Resolve outstanding anomalies before validating the day')
                 e['day'] = day
-            elif action in ('DEFER', 'REVIEW_EVENT', 'REOPEN_EVENT'):
+            elif action in ('DEFER', 'REVIEW_EVENT', 'REOPEN_EVENT', 'INVESTIGATE_EVENT'):
                 q = next((x for x in self.queue(events=events) if x['id'] == event_id), None)
                 if q is None:
                     raise ValueError('Unknown anomaly')
-                desired = {'DEFER':'DEFERRED','REVIEW_EVENT':'REVIEWED','REOPEN_EVENT':'PENDING'}[action]
+                desired = {'DEFER':'DEFERRED','REVIEW_EVENT':'REVIEWED','REOPEN_EVENT':'PENDING','INVESTIGATE_EVENT':'INVESTIGATING'}[action]
                 if q['status'] == desired:
                     raise NoChange('Event already in requested state')
                 e['event_id'] = event_id
+            elif action == 'ACK_FINAL_CHECK':
+                # Called by the final-check service after verifying the exact warning set.
+                if not comment.strip() or not isinstance(check_digest, str) or len(check_digest) != 64 or any(c not in '0123456789abcdef' for c in check_digest):
+                    raise ValueError('Final check acknowledgement requires a justification and evidence digest')
+                if events and events[-1]['action'] == action and events[-1].get('check_digest') == check_digest:
+                    raise NoChange('Final check already acknowledged')
+                e['check_digest'] = check_digest
             else:
                 raise ValueError('Unknown action')
             db.execute('INSERT INTO events VALUES (?,?)', (e['revision'], json.dumps(e, allow_nan=False)))
@@ -334,7 +341,7 @@ class ReviewSession:
     def queue(self, revision=None, *, events=None):
         events = self.history(revision) if events is None else events
         active = self._active(events)
-        disposition = {e['event_id']: e['action'] for e in events if active.get(e['revision']) and e['action'] in ('DEFER','REVIEW_EVENT','REOPEN_EVENT')}
+        disposition = {e['event_id']: e['action'] for e in events if active.get(e['revision']) and e['action'] in ('DEFER','REVIEW_EVENT','REOPEN_EVENT','INVESTIGATE_EVENT')}
         # Contiguous failed minutes (any standard flag), split at midnight.
         mask = self._qc_flags[self.flags].eq(1).any(axis=1).to_numpy() if self.flags else np.zeros(len(self._raw), bool)
         positions = np.flatnonzero(mask)
@@ -347,7 +354,27 @@ class ReviewSession:
             vs = sorted({v for f in fs for v in FLAG_TARGETS[f] if v in self.variables})
             out.append(dict(id=key, day=str(self._raw.index[g[0]].date()), start=iso(self._raw.index[g[0]]),
                             end=iso(self._raw.index[g[-1]]+pd.Timedelta(minutes=1)), flags=fs, variables=vs,
-                            minutes=len(g), status={'DEFER':'DEFERRED','REVIEW_EVENT':'REVIEWED'}.get(disposition.get(key),'PENDING')))
+                            minutes=len(g), priority='critical' if any(f.startswith('flagPPL') or f=='flagTracker' for f in fs) else 'warning',
+                            status={'DEFER':'DEFERRED','REVIEW_EVENT':'REVIEWED','INVESTIGATE_EVENT':'INVESTIGATING'}.get(disposition.get(key),'PENDING')))
+        # Missing intervals are informational, independently reviewable; they never
+        # require a rejection or block a previously validated day. Keep existing
+        # automatic event IDs and order so old journals remain replayable.
+        for v in self.variables:
+            pos = np.flatnonzero(self._missing[v].to_numpy())
+            for g in np.split(pos, np.flatnonzero((np.diff(pos)!=1) | (pos[1:]//1440 != pos[:-1]//1440))+1):
+                if not len(g): continue
+                key = f'missing:{v}:{g[0]}-{g[-1]}'
+                out.append(dict(id=key, day=str(self._raw.index[g[0]].date()), start=iso(self._raw.index[g[0]]),
+                                end=iso(self._raw.index[g[-1]]+pd.Timedelta(minutes=1)), flags=[], variables=[v],
+                                minutes=len(g), priority='missing', status={'DEFER':'DEFERRED','REVIEW_EVENT':'REVIEWED','INVESTIGATE_EVENT':'INVESTIGATING'}.get(disposition.get(key),'PENDING')))
+        # Observed GHI during the interval is a prioritization proxy, not
+        # an estimate of irradiation loss or the validity of any component.
+        if 'ghi' in self._raw:
+            vals=self._raw['ghi'].to_numpy()
+            for e in out:
+                start=self._raw.index.get_loc(utc(e['start']))
+                observed=vals[start:start+e['minutes']]
+                e['observed_ghi_wh_m2']=float(np.nansum(observed)/60) if np.isfinite(observed).any() else None
         return out
 
     def monthly_quality(self, events=None):
@@ -386,7 +413,7 @@ class ReviewSession:
         queue = self.queue(events=events); validated = {}
         # Recompute day status from the journal, including targeted reversal.
         last_edit = {}; day_actions = {}
-        queue_days = {q['id']: q['day'] for q in queue}
+        queue_days = {q['id']: q['day'] for q in queue if q['priority'] != 'missing'}
         for e in events:
             a = e['action']; base = events[e['target']-1] if a in ('UNDO','REDO') else e
             if base['action'] in ('VALIDATE_DAY','REOPEN_DAY'):
@@ -405,11 +432,11 @@ class ReviewSession:
             candidates = [x for x in actions.values() if x[2]]
             if candidates:
                 rev, a, _ = max(candidates)
-                validated[d] = a == 'VALIDATE_DAY' and rev > last_edit.get(d,0) and not any(q['day']==d and q['status']!='REVIEWED' for q in queue)
+                validated[d] = a == 'VALIDATE_DAY' and rev > last_edit.get(d,0) and not any(q['day']==d and q['status']!='REVIEWED' and q['priority']!='missing' for q in queue)
         result = []
         for day, frame in state.groupby(state.index.normalize()):
             d = str(day.date()); q = [x for x in queue if x['day']==d]
-            result.append(dict(day=d, validated=validated.get(d,False), pending=sum(x['status']!='REVIEWED' for x in q),
+            result.append(dict(day=d, validated=validated.get(d,False), pending=sum(x['status']!='REVIEWED' and x['priority']!='missing' for x in q),
                                events=len(q), availability=float((frame!='MISSING').to_numpy().mean()),
                                rejected=int(frame.eq('INVALID').to_numpy().sum()),
                                missing=int(frame.eq('MISSING').to_numpy().sum()),

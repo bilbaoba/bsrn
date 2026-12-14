@@ -37,6 +37,89 @@ If you want to use the built-in plotting features (like data availability charts
 pip install bsrn[viz]
 ```
 
+<!-- BEGIN BSRN STUDIO -->
+### Interactive quality review — BSRN Studio (`bsrn[studio]`)
+
+Studio provides a browser-based, non-destructive review workflow for **one-minute** BSRN station-to-archive data. It complements the automatic QC and static `[viz]` tools; it does not change the scientific QC algorithms. The review engine (`bsrn.review`) can also be used independently of the web interface.
+
+Install the optional extra (once this contribution is included in the release):
+
+```bash
+pip install 'bsrn[studio]'
+```
+
+From a development checkout:
+
+```bash
+python -m pip install -e '.[studio]'
+bsrn-studio --demo --workspace ./demo-review  # synthetic example
+bsrn-studio                                 # persistent station library
+```
+
+The CLI opens a browser at `http://127.0.0.1:8765` (change with `--port`). All graphical assets are served locally. The default library is `~/.bsrn/studio/`; choose a different location with `--library /path/to/library`. Use `--no-browser` to start without opening a browser. Do not commit the library or user configuration to Git.
+
+**Review workflow:**
+
+1. Import one or more monthly `.dat` or `.dat.gz` files using **Import files**. Filenames must follow `XXXMMYY.dat[.gz]`. The structure, complete UTC minute grid and upstream archive parser are checked before running QC. Identical decompressed content reopens its saved review; changed content creates an independent version, even if the filename and LR0001 version match.
+2. Open **Monthly overview** to assess availability (raw, automatic and effective), daily review progress, outstanding anomalies, observed irradiation and flag distribution. Click a day or test to navigate to **Time series**.
+3. Use the smart review queue (priority, status, variable, test, duration and day/month scope). Inspect raw, automatic and effective data, select exact minutes, then accept, reject, suspect, reset or annotate. Missing source values are shown separately and cannot be recovered by acceptance. High-priority labels are a Studio triage policy, not an official BSRN classification. Source gaps are informational.
+4. Resolve automatic anomalies and validate each day. The append-only SQLite journal records the operator, UTC time, reason, exact changes and revision. Undo/redo and targeted reversal do not alter the original archive. Later edits can invalidate day validation.
+5. Run **Final check** before downloading a final cleaned BSRN archive. Structural blockers and unfinished automatic anomalies cannot be waived. Retained-data QC failures or unavailable scientific checks require an explicit saved justification; a later action invalidates it. A draft download requires explicit confirmation. Reports (HTML/PDF), CSV and JSON history are available for the selected revision. Reports describe observed availability and audit history; they are not official BSRN certification.
+
+```bash
+# Import directly into a persistent library
+bsrn-studio run1126.dat.gz --library ./bsrn-library
+
+# Reopen a legacy review workspace, or copy it into the library
+bsrn-studio ./review-run1126
+bsrn-studio --library ./bsrn-library --adopt ./review-run1126
+```
+
+Legacy workspaces without their original archive support review, CSV and reports, but cannot produce a complete station-to-archive file. To preserve reproducibility, back up the complete library while Studio is stopped, including source files, snapshots, manifests and SQLite journals. See [the Studio guide](docs/quality_studio.md) for the API, keyboard shortcuts, scientific assumptions, and current limitations.
+
+#### Access profiles and authentication
+
+By default Studio is a **trusted local owner** with access to every imported station. To restrict an individual local invocation, or start a read-only executive view:
+
+```bash
+bsrn-studio --library ./bsrn-library --station RUN --operator mathieu
+bsrn-studio --library ./bsrn-library --role executive
+```
+
+These CLI profiles are not authenticated accounts and do not protect against local filesystem access. For separate user identities, enable the optional HTTP Basic authentication using a JSON configuration. Generate a salted PBKDF2-SHA256 hash for **each** user (the command prompts for a password and confirmation; use at least 12 characters):
+
+```bash
+python -m bsrn.studio.auth
+```
+
+Create `users.json` outside the repository. Replace both placeholders with the full generated hashes, never with plaintext passwords:
+
+```json
+{
+  "run-operator": {
+    "role": "operator",
+    "station": "RUN",
+    "password_hash": "REPLACE_WITH_GENERATED_HASH"
+  },
+  "committee-reviewer": {
+    "role": "executive",
+    "password_hash": "REPLACE_WITH_GENERATED_HASH"
+  }
+}
+```
+
+- `operator`: one required three-letter station code; may import, review, undo/redo, validate, acknowledge scientific warnings and export its own station only.
+- `executive`: read-only access to all imported stations by default; add `"station": "RUN"` to restrict the account to one station. May inspect reports, check readiness and download permitted data; cannot modify reviews or import files.
+- Authenticated operator identity comes from the server, not the browser input. Station and write permissions are enforced on every workspace endpoint, including reports and downloads.
+
+```bash
+chmod 600 users.json
+bsrn-studio --library ./bsrn-library --users ./users.json --no-browser
+```
+
+Open `http://127.0.0.1:8765` and authenticate using your username and original password. Restart Studio after changing the configuration. The CLI deliberately binds to **loopback only**. Never expose HTTP Basic authentication over plaintext HTTP to a network. This is not a hardened public service: a deployment for geographically distributed stations needs an audited HTTPS reverse proxy or institutional identity integration, access controls on the library, rate/upload limits, backup and recovery, and security testing. The existing journal supports optimistic revision checks, not distributed multi-instance concurrency.
+<!-- END BSRN STUDIO -->
+
 ## Usage
 For standard quality control and clear-sky modeling, simply import the base package:
 
