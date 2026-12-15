@@ -3,9 +3,8 @@ import base64
 import binascii
 import hashlib
 import hmac
-import json
 import secrets
-from pathlib import Path
+from .files import read_json
 from .library import Library
 
 ITERATIONS=600_000
@@ -27,7 +26,7 @@ def verify(password, encoded):
 
 class Profiles:
     def __init__(self, library, config):
-        entries=json.loads(Path(config).read_text())
+        entries=read_json(config)
         if not isinstance(entries,dict) or not entries: raise ValueError('Nonempty JSON user mapping required')
         self.entries={}
         self.dummy=password_hash(secrets.token_hex(24))

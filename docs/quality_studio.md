@@ -1,8 +1,8 @@
-# BSRN Quality Studio 1.0.0 — user and API guide
+# BSRN Quality Studio 1.1.0 — user and API guide
 
 Quality Studio is an optional local interface for reviewing **one-minute** BSRN station-to-archive data, one UTC station-month per workspace. The scientific algorithms, thresholds and flag semantics are those of the upstream `bsrn` package: Studio introduces no QC test, no threshold and no new flag. It records operator decisions next to the automatic results, never in place of them.
 
-Studio 1.0.0 is the version of the Studio interface; the `bsrn` package keeps its own version (0.2.1).
+Studio 1.1.0 is the version of the Studio interface; the `bsrn` package keeps its own version (0.2.1).
 
 ## Install and start
 
@@ -13,7 +13,7 @@ bsrn-studio --library ./bsrn-library                # persistent station library
 bsrn-studio run1126.dat.gz --library ./bsrn-library # import, then open the library
 ```
 
-The server listens on `127.0.0.1:8765` (`--port`, `--no-browser`). Every asset, Plotly included, is served locally: no CDN, no network. An optional upstream clear-sky model (`--clear-sky ineichen`) may need network data; none is downloaded by default.
+The server listens on `127.0.0.1:8765` and opens the browser once it is ready (`--no-browser` to prevent it). If the port is in use, choose another with `--port`, or `--port 0` for any free port. Ctrl+C stops the server. Every asset, Plotly included, is served locally: no CDN, no network. An optional upstream clear-sky model (`--clear-sky ineichen`) may need network data; none is downloaded by default.
 
 The default library is `~/.bsrn/studio/` (`--library` to change it). Importing identical content resumes the same review; changed content becomes a distinct version. A legacy review workspace can be reopened directly, or copied into the library:
 
@@ -23,6 +23,14 @@ bsrn-studio --library ./bsrn-library --adopt ./review-run1126
 ```
 
 Legacy workspaces without their original archive support review, CSV and reports, but cannot produce a complete station-to-archive file. Do not commit the library or user configuration to Git.
+
+### Windows, macOS, Linux and WSL
+
+The commands are the same on every platform; quote paths that contain spaces. Paths may contain accents and other Unicode characters.
+
+- **Windows:** close other programs using a workspace before deleting it, since an open file blocks its folder. Keep the library path short (under about 120 characters) unless long paths are enabled.
+- **WSL:** Studio opens the Windows browser (set `BROWSER` to use another one). Prefer a library in the Linux file system (`~/…`) to one under `/mnt/c`, and do not open the same library from Windows and WSL at the same time.
+- **Network drives:** avoid them for an active library, because SQLite locking is unreliable there.
 
 ## Workflow
 
@@ -125,7 +133,7 @@ Create `users.json` outside the repository, with the generated hashes in place o
 - The authenticated operator identity comes from the server, not from the browser. Station and write permissions are enforced on every workspace endpoint, reports and downloads included.
 
 ```sh
-chmod 600 users.json
+chmod 600 users.json   # macOS, Linux; on Windows restrict access in the file properties
 bsrn-studio --library ./bsrn-library --users ./users.json --no-browser
 ```
 

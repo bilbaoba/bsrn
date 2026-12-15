@@ -30,4 +30,25 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install .
       - name: Run offline correctness checks
-        run: python -m unittest discover -s tests -v
+        run: python -m unittest discover -s tests -p test_correctness.py -v
+
+  studio:
+    name: Studio on ${{ matrix.os }}, Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install package
+        run: python -m pip install ".[studio]" pytest httpx
+      - name: Run Studio tests
+        run: python -m pytest -q tests

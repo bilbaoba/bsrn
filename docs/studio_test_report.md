@@ -1,4 +1,15 @@
-# Studio 1.0.0 — test report
+# Studio 1.1.0 — test report
+
+## 1.1.0 (2026-12-15)
+
+Environment: Linux, Python 3.14, pytest, installed Google Chrome driven by Playwright.
+
+- `pytest tests`: **85 passed**, browser tests included. Google Chrome also requests `/favicon.ico`, which Studio does not provide; that request was stubbed because the browser tests allow no console error.
+- `test_studio_platform.py` (12 tests) reproduces platform conditions on any system: journals closed before each move, Unicode paths, transient locks, byte order mark, wrong system media types, CRLF, port conflict, browser launch and Ctrl+C, WSL browser.
+- Command line checked under an ASCII locale with a Unicode library path: start, browser launch, Ctrl+C, SIGTERM, port conflict.
+- **Not run:** Windows, macOS and WSL themselves. The `studio` job of `.github/workflows/tests.yml` runs the suite on Windows, macOS and Linux (without the browser tests).
+
+The rest of this page is the 1.0.0 report.
 
 Environment: Linux (WSL), Python 3.12, repository `venv/` with the `studio` extra, pytest, httpx, Playwright with headless Chromium. Upstream `bsrn` 0.2.1 modules importable from the checkout, so the upstream-dependent tests run.
 

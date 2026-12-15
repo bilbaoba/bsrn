@@ -1,5 +1,5 @@
 """Optional local interactive review interface."""
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 from .app import create_app
 from bsrn.review import ReviewSession
@@ -14,7 +14,7 @@ class Studio:
         return cls(from_dataset(dataset, workspace, **kwargs))
 
     def run(self, port=8765, open_browser=True):
-        from .cli import serve
+        from .server import serve
         serve(self.session, port, open_browser)
 
 __all__ = ['Studio', 'ReviewSession', 'create_app']

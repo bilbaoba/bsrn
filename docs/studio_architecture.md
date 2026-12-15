@@ -1,4 +1,4 @@
-# Studio 1.0.0 — architecture
+# Studio 1.1.0 — architecture
 
 Studio separates three concerns that were previously interleaved: the scientific engine (Python, no web dependency), the HTTP service (a thin FastAPI layer), and the interface (native ES modules, no build step). Scientific results are computed once, server-side; the browser only displays them and sends journaled commands.
 
@@ -11,9 +11,25 @@ Studio separates three concerns that were previously interleaved: the scientific
 | `bsrn.review.missing` | Applicability of flags when inputs are missing (inputs come from the registry). |
 | `bsrn.studio.evidence` | Read-only test diagnostics for a day: limits, references and test quantities recomputed with upstream formulas, only when the workspace was flagged by the installed upstream version. A parity test checks they reproduce the upstream flags exactly. |
 | `bsrn.studio.quality`, `reports`, `archives`, `analysis`, `library`, `auth` | Unchanged responsibilities: monthly overview and final check, reports, archive rewriting, analysis tools, station library, profiles. |
-| `bsrn.studio.app` | FastAPI routes, local-only guard, session token, permissions, static assets (explicit MIME types for ES modules on Windows). |
+| `bsrn.studio.app` | FastAPI routes, local-only guard, session token, permissions, static assets (explicit media type per suffix). |
+| `bsrn.studio.server` | Port reservation, browser launch once the server accepts connections, shutdown. |
+| `bsrn.studio.files` | UTF-8 JSON, staging folders and folder renames that behave the same on every platform. |
 
 No scientific algorithm, threshold or flag semantics changed. Registry metadata (labels, conditions) is descriptive; targets and inputs reproduce the existing mapping.
+
+### Runtime dependencies
+
+The `studio` extra adds five packages to `bsrn`. All are required, and none has a platform-specific variant to choose.
+
+| Package | Used for |
+| --- | --- |
+| `fastapi` | Routes and validation |
+| `uvicorn` (without the `standard` extra) | HTTP server |
+| `python-multipart` | Archive uploads |
+| `plotly` | Only its bundled `plotly.min.js`, served locally |
+| `reportlab` | PDF reports, imported on demand |
+
+Plotly is the heaviest: about 70 MB installed for one 4.9 MB script. Replacing it would mean shipping that script in the `bsrn` wheel.
 
 ## Frontend
 
@@ -67,4 +83,5 @@ Views subscribe and re-render only the parts whose keys changed. Day loads are g
 - Source files, snapshots and automatic flags are immutable; decisions live only in the journal.
 - Automatic result, operator decision and final flag are computed and displayed separately.
 - Day validation and anomaly status never change measurement validity.
+- No file of a workspace stays open between two operations: use `contextlib.closing` with `sqlite3.connect`, whose own context manager does not close. Text files always state their encoding.
 - Only the reviewed revision is exported; drafts require confirmation; archives require the original source.

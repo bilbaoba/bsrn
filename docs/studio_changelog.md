@@ -1,6 +1,26 @@
 # Changelog
 
-## Unreleased
+## Studio 1.1.0
+
+Compatibility with Windows, macOS, Linux and WSL (see the [test report](studio_test_report.md) for what was run). No new runtime dependency; existing libraries and workspaces open unchanged.
+
+### Platforms
+
+- Journals are closed as soon as they have been read or written. Connections left open could make import, adoption and deletion fail on Windows, where an open file blocks its folder.
+- Renaming a workspace waits up to about 1.5 s for a transient Windows lock (antivirus, indexer).
+- Imported workspaces get the ordinary permissions of the library folder, and adopted files are never read-only.
+- JSON files are read and written as UTF-8 whatever the system language; a `users.json` saved with a byte order mark is accepted. Archive bytes are untouched.
+- CSV exports use LF line endings everywhere (they were CRLF on Windows).
+- The content type of every asset is declared by Studio and no longer depends on the system tables.
+
+### Start and stop
+
+- The browser opens when the server accepts connections, instead of after one second. Under WSL, the Windows browser is used unless `BROWSER` is set.
+- A port already in use is reported with a clear message and exit code 1. `--port 0` selects any free port.
+- Ctrl+C stops cleanly; requests still running after 10 s are cancelled.
+- `~` is expanded in command-line paths on every shell.
+
+### Intervals
 
 - Intervals match the QC flags: the interface and reports show the last minute included (an isolated flag at 12:35 is 12:35, no longer 12:35–12:36), and the chart bands are centred on the flagged samples.
 - Dragging on the chart selects only the samples inside the box; it used to add the minute before it. The typed end of a manual interval is now included.

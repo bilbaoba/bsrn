@@ -19,13 +19,14 @@ def number(n):
 
 
 def report_data(session, events, source_meta=None):
+    from . import __version__
     stats = monthly_overview(session, events)
     m = session.manifest
     active = session._active(events)
     return dict(station=m['station'], month=m['start'][:7], revision=len(events),
                 dataset_id=m['dataset_id'], snapshot_sha256=m['snapshot_sha256'],
                 source_sha256=(source_meta or {}).get('content_sha256'),
-                source_file_sha256=(source_meta or {}).get('file_sha256'), studio_version='0.5', report_schema=1,
+                source_file_sha256=(source_meta or {}).get('file_sha256'), studio_version=__version__, report_schema=1,
                 source_name=(source_meta or {}).get('filename'),
                 bsrn_version=m['bsrn_version'], qc_mode=m['qc_mode'], provenance=m['provenance'],
                 review_status='All days reviewed' if stats['validated_days']==stats['total_days'] else 'Draft / review in progress',

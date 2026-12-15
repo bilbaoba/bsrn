@@ -135,7 +135,7 @@ function helpDialog() {
 function renderChrome() {
   clear($('#helpButton'), icon('help'));
   clear($('#operatorChip'), icon('user'), h('span', operator()), store.catalogue?.role === 'executive' ? h('small', ' · read-only') : null);
-  $('#versionPill').textContent = 'v' + (store.session?.version || prefs.get('version', '1.0.0'));
+  $('#versionPill').textContent = 'v' + (store.session?.version || prefs.get('version', '1.1.0'));
 }
 
 subscribe(changed => {

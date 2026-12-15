@@ -4,16 +4,16 @@ import json
 import secrets
 import gzip
 import asyncio
-import mimetypes
 
 import numpy as np
 import pandas as pd
 from bsrn.review.session import Conflict, NoChange, REASONS, iso, utc
 from bsrn.review.flags import registry
 
-# Windows registries sometimes map .js to text/plain, which browsers refuse for ES modules.
-for _type, _ext in (('text/javascript', '.js'), ('text/css', '.css'), ('image/webp', '.webp')):
-    mimetypes.add_type(_type, _ext)
+# Declared here because the system tables (Windows registry, /etc/mime.types) vary:
+# browsers refuse ES modules served as text/plain. Every asset suffix must be listed.
+MEDIA_TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+               '.css': 'text/css; charset=utf-8', '.webp': 'image/webp'}
 
 
 def create_app(session=None, *, library=None, profiles=None):
@@ -31,7 +31,15 @@ def create_app(session=None, *, library=None, profiles=None):
     assets = Path(__file__).parent / 'assets'
     token = secrets.token_urlsafe(32)
     library_gate = asyncio.Lock()
-    app.mount('/assets', StaticFiles(directory=str(assets)), name='assets')
+
+    class Assets(StaticFiles):
+        def file_response(self, full_path, *args, **kwargs):
+            response = super().file_response(full_path, *args, **kwargs)
+            if 'content-type' in response.headers:  # absent from 304 responses
+                response.headers['content-type'] = MEDIA_TYPES.get(Path(full_path).suffix.lower(), 'application/octet-stream')
+            return response
+
+    app.mount('/assets', Assets(directory=str(assets)), name='assets')
 
     @app.middleware('http')
     async def local_guard(request, call_next):
@@ -250,7 +258,7 @@ def create_app(session=None, *, library=None, profiles=None):
         return Response(result,media_type='application/gzip' if name.lower().endswith('.gz') else 'application/octet-stream',headers={'Content-Disposition':f'attachment; filename="{name}"','X-BSRN-Revision':str(revision),'X-BSRN-Draft':str(draft).lower()})
 
     @app.get('/')
-    def index(): return FileResponse(assets/'index.html')
+    def index(): return FileResponse(assets/'index.html',media_type=MEDIA_TYPES['.html'])
 
     @app.get('/plotly.js')
     def plotly(): return Response(get_plotlyjs(),media_type='text/javascript',headers={'Cache-Control':'max-age=86400'})
@@ -306,7 +314,7 @@ def create_app(session=None, *, library=None, profiles=None):
         if not draft and not all(d['validated'] for d in session.summary(events)):
             raise ValueError('Not all days validated; export explicitly as draft')
         df=session._effective(events)
-        return Response(df.to_csv(index_label='timestamp'),media_type='text/csv',headers={'Content-Disposition':f'attachment; filename="bsrn-r{revision}.csv"'})
+        return Response(df.to_csv(index_label='timestamp',lineterminator='\n'),media_type='text/csv',headers={'Content-Disposition':f'attachment; filename="bsrn-r{revision}.csv"'})
 
     @app.get('/api/history.json')
     def export_history(request: Request):

@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 import numpy as np
 import pandas as pd
 import pytest
@@ -51,7 +52,7 @@ def test_missing_not_restorable_and_suspect(session):
 def test_conflict_and_immutable_journal(session):
     apply(session,'REJECT',selection=sel())
     with pytest.raises(Conflict): session.append('RESET',operator='x',expected_revision=0,selection=sel())
-    with sqlite3.connect(session.root/'review.sqlite') as db:
+    with closing(sqlite3.connect(session.root/'review.sqlite')) as db:
         with pytest.raises(sqlite3.IntegrityError): db.execute('DELETE FROM events')
     assert len(session.history())==1
 

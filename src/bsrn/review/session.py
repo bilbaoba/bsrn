@@ -5,7 +5,7 @@ import hashlib
 import json
 import sqlite3
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from importlib.metadata import version, PackageNotFoundError
@@ -98,7 +98,8 @@ class ReviewSession:
                         dataset_id=str(uuid.uuid4()), bsrn_version=package_version(), qc_mode=qc_mode,
                         provenance=provenance or {}, created_at=datetime.now(timezone.utc).isoformat())
         (root / 'manifest.json').write_text(json.dumps(manifest, indent=2, allow_nan=False), encoding='utf-8')
-        with sqlite3.connect(root / 'review.sqlite') as db:
+        # A connection's own context manager commits but leaves the file open.
+        with closing(sqlite3.connect(str(root / 'review.sqlite'))) as db, db:
             db.executescript('''CREATE TABLE events (revision INTEGER PRIMARY KEY, payload TEXT NOT NULL);
                 CREATE TRIGGER immutable_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'immutable journal'); END;
                 CREATE TRIGGER immutable_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'immutable journal'); END;
