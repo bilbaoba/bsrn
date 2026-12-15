@@ -55,6 +55,7 @@ Automatic results are accepted by default. The operator acts only by exception.
   - the tests, each with its condition and failed minutes (click one to focus it);
   - the result per variable, distinguishing **Automatic** (flagged), **Operator** (overridden, confirmed) and **Final** (excluded, kept);
   - the decision.
+- Intervals are shown with their last minute included, exactly the flagged minutes: an isolated flag at 12:35 is shown as 12:35 (1 min).
 - **Override** keeps cells flagged by the tests, with a required reason. **Restore** returns to the automatic result. Both are limited to the anomaly, and to the drawn selection if there is one.
 - **Mark reviewed & next** records that the anomaly was examined, without changing data. After the last one, the day stays open so that it can be validated. **Mark all … reviewed** requires a scientific note and is one reversible journal entry.
 - **Validate day** stays disabled while non-missing anomalies are open. Source gaps are informational and do not block it.
@@ -63,7 +64,7 @@ Automatic results are accepted by default. The operator acts only by exception.
 
 Switching mode with **M** keeps the day, the zoom and the selection.
 
-- Select an **interval** (tool B, drag on the chart, or type start/end, end exclusive), or **exact points** (tool X: draw a box around the samples to flag; the variables of the picked samples are selected). With exact points, the flag applies to every picked minute for each chosen variable.
+- Select an **interval** (tool B, drag on the chart, or type start/end, both included: 12:35 → 12:35 is the single minute 12:35), or **exact points** (tool X: draw a box around the samples to flag; the variables of the picked samples are selected). With exact points, the flag applies to every picked minute for each chosen variable.
 - Choose the variables, then the flag: **Reject**, **Suspect** or **Note**. A reason is required for Reject and Suspect; a Note requires text and does not change data. Accepting data flagged by an automatic test is done in Automatic mode (Override).
 - The **Manual flags** list (side panel) is the ledger of the day. Selecting an entry loads it into the inspector:
   - **Save changes** replaces it with one journaled edit (same scope, or a new one);
@@ -174,7 +175,7 @@ s.append('SUSPECT', operator='reviewer', expected_revision=e['revision'], review
 ledger = s.manual_flags(day='2026-11-10')
 ```
 
-`ReviewSession.create(path, frame, 'RUN')` accepts a timezone-aware, unique, minute-aligned UTC month with upstream column names (`ghi`, `bni`, `dhi`, `lwd`, …) and flags from `run_qc`; missing sentinels must already be NaN. Pass `qc_mode='upstream'` when the flags were computed by the installed `bsrn` (this enables test diagnostics), `qc_mode='none'` for untested data. Selections are half-open intervals (`start`, `end`) or exact minutes (`points`), with variables.
+`ReviewSession.create(path, frame, 'RUN')` accepts a timezone-aware, unique, minute-aligned UTC month with upstream column names (`ghi`, `bni`, `dhi`, `lwd`, …) and flags from `run_qc`; missing sentinels must already be NaN. Pass `qc_mode='upstream'` when the flags were computed by the installed `bsrn` (this enables test diagnostics), `qc_mode='none'` for untested data. Selections are half-open intervals (`start`, `end`; the single minute 12:35 is `12:35`, `12:36`, which the interface displays as 12:35) or exact minutes (`points`), with variables.
 
 The flag registry `bsrn.review.flags` is the single description of tests used by the engine, the API and the interface: family, label, target variables (identical to upstream masking, tested), required inputs and condition text.
 

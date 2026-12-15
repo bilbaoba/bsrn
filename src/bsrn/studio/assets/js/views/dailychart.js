@@ -2,7 +2,7 @@
 // flag rows depend on the mode, the focused anomaly/test, the selection and the
 // variables needed to interpret them. Nothing here changes data.
 import { store } from '../core/store.js';
-import { SERIES_COLORS, MEANING, SHORTWAVE, varLabel, varUnit, testLabel, testInfo, familyOf, cellLayers, plusMinute, selectionIndices } from '../core/qc.js';
+import { SERIES_COLORS, MEANING, SHORTWAVE, varLabel, varUnit, testLabel, testInfo, familyOf, cellLayers, plusMinute, selectionIndices, drawnExtent } from '../core/qc.js';
 import { toPlot, discreteScale } from '../components/timechart.js';
 
 const PANEL_OF = { ghi: 'sw', bni: 'sw', dhi: 'sw', swu: 'sw', lwd: 'lw', lwu: 'lw', net: 'lw', temp: 'temp', rh: 'rh', pressure: 'pressure' };
@@ -182,7 +182,8 @@ export function buildSpec(tool) {
   panels.push({ key: 'flags', ...flagPanel });
 
   const shapes = [];
-  const band = (x0, x1, color, opacity, edge) => {
+  const band = (start, end, color, opacity, edge) => {
+    const [x0, x1] = drawnExtent(start, end);
     shapes.push({ type: 'rect', xref: 'x', yref: 'paper', x0, x1, y0: 0, y1: 1, fillcolor: color, opacity, line: { width: 0 }, layer: 'below' });
     if (edge) for (const x of [x0, x1]) shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: x, x1: x, y0: 0, y1: 1, line: { color: edge, width: 1.2 } });
   };
@@ -207,7 +208,8 @@ export function navigatorSpec() {
   const shapes = [];
   for (const e of s.queue.filter(e => e.day === store.day)) {
     const color = e.priority === 'missing' ? MEANING.missing : e.status === 'REVIEWED' ? '#93c5b8' : e.priority === 'critical' ? MEANING.reject : MEANING.auto;
-    shapes.push({ type: 'rect', xref: 'x', yref: 'paper', x0: e.start, x1: e.end, y0: 0, y1: 1, fillcolor: color, opacity: e.id === store.eventId ? .75 : .4, line: { width: 0 } });
+    const [x0, x1] = drawnExtent(e.start, e.end);
+    shapes.push({ type: 'rect', xref: 'x', yref: 'paper', x0, x1, y0: 0, y1: 1, fillcolor: color, opacity: e.id === store.eventId ? .75 : .4, line: { width: 0 } });
   }
   if (store.range) shapes.push({ type: 'rect', xref: 'x', yref: 'paper', x0: store.range[0], x1: store.range[1], y0: 0, y1: 1,
     fillcolor: '#0f8a7e', opacity: .12, line: { color: '#0f8a7e', width: 1.5 } });

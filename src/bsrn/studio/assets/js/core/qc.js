@@ -37,6 +37,12 @@ export const reasonLabel = r => r ? r.replaceAll('_', ' ').toLowerCase().replace
 export const time = iso => iso ? iso.slice(11, 16) : '';
 export const plusMinute = iso => new Date(Date.parse(iso) + 60000).toISOString().replace('.000Z', 'Z');
 export const isoMinute = ms => new Date(Math.round(ms / 60000) * 60000).toISOString().replace('.000Z', 'Z');
+// Intervals are stored half-open [start, end) but always shown with their last minute
+// included, like the QC flags: a flag at 12:35 alone is "12:35", not "12:35–12:36".
+export const lastMinute = end => isoMinute(Date.parse(end) - 60000);
+export const span = (start, end) => minutes(start, end) === 1 ? time(start) : `${time(start)}–${time(lastMinute(end))}`;
+/** Drawn extent of a half-open interval: samples and flag cells are centred on their minute. */
+export const drawnExtent = (start, end) => [start, end].map(t => new Date(Date.parse(t) - 30000).toISOString());
 /** Zoom window around an anomaly, padded by its duration (≥ 20 min), clamped to its UTC day. */
 export function eventRange(ev) {
   const pad = Math.max(20, ev.minutes) * 60000, t0 = Date.parse(ev.day + 'T00:00:00Z');

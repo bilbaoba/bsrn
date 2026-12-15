@@ -8,7 +8,7 @@ import { TimeChart } from '../components/timechart.js';
 import { calendar } from '../components/calendar.js';
 import { buildSpec, navigatorSpec, context } from './dailychart.js';
 import { renderInspector, editLedger, ledgerSelection } from './inspector.js';
-import { varLabel, eventTitle, time, duration, STATUS_TEXT, isoMinute, plusMinute, reasonLabel, SHORTWAVE, fmt, minutes, eventRange } from '../core/qc.js';
+import { varLabel, eventTitle, time, duration, STATUS_TEXT, isoMinute, plusMinute, reasonLabel, SHORTWAVE, fmt, minutes, eventRange, span } from '../core/qc.js';
 
 const OPTIONAL = ['lwd', 'swu', 'lwu', 'net', 'temp', 'rh', 'pressure'];
 const ACTION_TEXT = { REJECT: 'Reject', SUSPECT: 'Suspect', ANNOTATE: 'Note', ACCEPT: 'Override', TRANSFER: 'Transfer' };
@@ -57,7 +57,7 @@ export function mount(root) {
     onDoubleClick: () => set({ range: null }),
     onSelect: ({ start, end, points }) => {
       if (store.mode === 'manual' && ui.tool === 'points') return pickPoints(points);
-      const sel = clampToDay(start, end);
+      const sel = samplesIn(start, end);
       if (!sel) return;
       const patch = { selection: sel };
       if (store.mode === 'auto') {
@@ -67,7 +67,7 @@ export function mount(root) {
       set(patch);
     },
     onClick: ({ time: t, trace }) => {
-      const minute = isoMinute(Date.parse(t) - 30000);
+      const minute = isoMinute(Date.parse(t)) /* samples and flag cells are centred on their minute */;
       if (store.mode === 'auto') {
         const ev = eventAt(minute, plusMinute(minute));
         if (ev) set(focusPatch(ev, false));
@@ -94,6 +94,15 @@ export function mount(root) {
     const vars = store.session.variables.filter(v => picked.some(p => p.variable === v));
     set({ selection: { points: minutes, start: minutes[0], end: plusMinute(minutes.at(-1)) }, variables: vars, ledgerRev: null });
   }
+  /** Minutes whose sample lies inside a drawn box; the nearest one when the box holds none. */
+  function samplesIn(start, end) {
+    const t0 = Date.parse(store.day + 'T00:00:00Z'), a = Date.parse(start), b = Date.parse(end);
+    let first = Math.ceil(a / 60000) * 60000, last = Math.floor(b / 60000) * 60000;
+    if (last < first) first = last = Math.round((a + b) / 120000) * 60000;
+    first = Math.max(t0, first); last = Math.min(t0 + 86340000, last);
+    return last >= first ? { start: isoMinute(first), end: plusMinute(isoMinute(last)) } : null;
+  }
+  /** Zoom window: whole minutes around a drawn box. */
   function clampToDay(start, end) {
     const t0 = Date.parse(store.day + 'T00:00:00Z'), t1 = t0 + 86400000;
     const a = Math.max(t0, Math.floor(Date.parse(start) / 60000) * 60000);
@@ -219,7 +228,7 @@ export function mount(root) {
         class: [e.priority, e.status.toLowerCase(), e.id === store.eventId ? 'active' : ''].join(' '), onclick: () => focus(e),
         title: e.observed_ghi_wh_m2 == null ? '' : `Observed GHI in interval: ${fmt(e.observed_ghi_wh_m2, 1)} Wh m⁻² (prioritisation proxy)`,
       }, icon(e.status === 'REVIEWED' ? 'check' : e.priority === 'missing' ? 'info' : e.priority === 'critical' ? 'x' : 'alert', 'state'),
-        h('span.qText', h('strong', eventTitle(e)), h('small', `${ui.queueScope === 'month' ? e.day.slice(5) + ' · ' : ''}${time(e.start)}–${time(e.end)} UTC · ${duration(e.minutes)}`)),
+        h('span.qText', h('strong', eventTitle(e)), h('small', `${ui.queueScope === 'month' ? e.day.slice(5) + ' · ' : ''}${span(e.start, e.end)} UTC · ${duration(e.minutes)}`)),
         e.status !== 'PENDING' ? h('span.chip.small', { class: e.status === 'REVIEWED' ? 'green' : 'grey' }, STATUS_TEXT[e.status]) : null,
         icon('right', 'chev'))))) : h('p.empty', ui.queueFilter === 'open' ? 'Nothing left to review here.' : 'No anomaly.'));
   }
@@ -236,7 +245,7 @@ export function mount(root) {
           onclick: () => editable ? editLedger(x) : set({ selection: ledgerSelection(x), variables: x.variables, ledgerRev: null }) },
           h('i.sw', { class: { REJECT: 'reject', SUSPECT: 'suspect', ACCEPT: 'override', ANNOTATE: 'note', TRANSFER: 'override' }[x.action] }),
           h('span.qText', h('strong', `${label} · ${s.variables.filter(v => x.variables.includes(v)).map(varLabel).join(', ')}`),
-            h('small', `${x.selection?.points ? `${x.selection.points.length} points · ` : ''}${time(x.start)}–${time(x.end)} UTC${x.cells ? ` · ${x.cells} cells` : ''} · r${x.revision} · ${x.operator}`),
+            h('small', `${x.selection?.points ? `${x.selection.points.length} points · ` : ''}${span(x.start, x.end)} UTC${x.cells ? ` · ${x.cells} cells` : ''} · r${x.revision} · ${x.operator}`),
             x.reason || x.comment ? h('small.note', [reasonLabel(x.reason), x.comment].filter(Boolean).join(' — ')) : null),
           !editable && writable() ? h('span.linkButton', { role: 'button', tabindex: 0, title: 'Remove this decision (undo)',
             onclick: ev => { ev.stopPropagation(); undoRevision(x.revision); } }, icon('trash')) : icon('right', 'chev')));
@@ -246,8 +255,8 @@ export function mount(root) {
   function renderInspectorCard() {
     const ctx = context();
     const what = store.mode === 'auto'
-      ? (ctx.ev ? `${eventTitle(ctx.ev)} · ${time(ctx.ev.start)}–${time(ctx.ev.end)} UTC` : `${store.day} · no anomaly selected`)
-      : (store.selection ? `${time(store.selection.start)}–${time(store.selection.end)} UTC` : 'no interval selected');
+      ? (ctx.ev ? `${eventTitle(ctx.ev)} · ${span(ctx.ev.start, ctx.ev.end)} UTC` : `${store.day} · no anomaly selected`)
+      : (store.selection ? `${span(store.selection.start, store.selection.end)} UTC` : 'no interval selected');
     clear(inspectorHead, icon('search'), h('strong', 'Selection inspector'), h('span.muted', ' — ' + what), h('span.spacer'), icon(ui.inspector ? 'down' : 'up'));
     inspectorHead.setAttribute('aria-expanded', String(ui.inspector));
     renderInspector(inspectorBody, nav);
@@ -265,7 +274,7 @@ export function mount(root) {
         h('tbody', entries.map(e => h('tr', { class: e.active === false ? 'inactive' : '' },
           h('td', 'r' + e.revision), h('td', e.created_at.slice(0, 16).replace('T', ' ')), h('td', e.operator),
           h('td', e.action.replaceAll('_', ' ').toLowerCase() + (e.review_origin ? ` (${e.review_origin})` : '') + (e.replaces ? ` · edits r${e.replaces}` : '')),
-          h('td', e.selection ? `${(e.selection.start || e.selection.points?.[0] || '').slice(5, 16).replace('T', ' ')}–${time(e.selection.end || '')} ${e.selection.variables.map(varLabel).join(',')}`
+          h('td', e.selection ? `${(e.selection.points?.[0] || e.selection.start).slice(5, 10)} ${e.selection.points ? `${time(e.selection.points[0])} · ${e.selection.points.length} points` : span(e.selection.start, e.selection.end)} ${e.selection.variables.map(varLabel).join(',')}`
             : e.day || (e.target ? 'r' + e.target : '') || (e.event_ids ? `${e.event_ids.length} anomalies` : e.event_id || '')),
           h('td', [reasonLabel(e.reason), e.comment].filter(Boolean).join(' — ')),
           h('td', e.active === undefined ? '' : e.active ? 'active' : 'undone'),

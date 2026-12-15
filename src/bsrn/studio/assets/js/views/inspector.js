@@ -5,7 +5,7 @@ import { store, set } from '../core/store.js';
 import { commit, writable } from '../core/actions.js';
 import { context } from './dailychart.js';
 import { varLabel, testLabel, testInfo, familyOf, reasonLabel, REASONS, time, minutes, duration, indicesIn, cellLayers,
-  STATUS_TEXT, eventTitle, fmt, plusMinute, selectionIndices } from '../core/qc.js';
+  STATUS_TEXT, eventTitle, fmt, plusMinute, selectionIndices, span, lastMinute } from '../core/qc.js';
 
 const reasonSelect = (value, onchange, required) => h('select', { 'aria-label': 'Reason', onchange: e => onchange(e.target.value), class: required && !value ? 'needsValue' : '' },
   h('option', { value: '' }, 'Choose a reason…'), REASONS().map(r => h('option', { value: r, selected: r === value }, reasonLabel(r))));
@@ -54,7 +54,7 @@ function automatic(ctx, nav) {
   // Column 1 — the anomaly.
   const head = h('section.anomaly',
     h('h3', icon('alert', ev.priority), eventTitle(ev)),
-    h('p.mono', `${time(ev.start)} – ${time(ev.end)} UTC · ${duration(ev.minutes)}`),
+    h('p.mono', `${span(ev.start, ev.end)} UTC · ${duration(ev.minutes)}`),
     h('div.chips', h('span.chip', { class: ev.priority === 'critical' ? 'red' : 'amber' }, ev.priority === 'critical' ? 'High priority' : 'Warning'),
       h('span.chip', { class: ev.status === 'REVIEWED' ? 'green' : 'grey' }, STATUS_TEXT[ev.status])),
     h('div.chips', ev.variables.map(v => h('span.chip.var', varLabel(v)))),
@@ -100,7 +100,7 @@ function automatic(ctx, nav) {
           !r.overridden && !r.confirmed ? h('span.muted', '—') : null),
         h('td', r.excluded ? h('span.tag.excluded', `${r.excluded} excluded`) : null, r.kept ? h('span.tag.kept', `${r.kept} kept`) : null,
           !r.excluded && !r.kept ? h('span.muted', '—') : null))))),
-    h('p.muted.small', scope.partial ? `Within selection ${time(scope.start)}–${time(scope.end)} UTC.` : 'Whole anomaly. Drag on the chart (select tool) to restrict the scope.'));
+    h('p.muted.small', scope.partial ? `Within selection ${span(scope.start, scope.end)} UTC.` : 'Whole anomaly. Drag on the chart (select tool) to restrict the scope.'));
 
   // Column 4 — decisions. Accepting the automatic result needs no action.
   const canOverride = rows.some(r => chosen.includes(r.v) && r.flagged > r.overridden);
@@ -128,7 +128,7 @@ function automatic(ctx, nav) {
 function missingEvent(ev, nav) {
   const ro = !writable() || store.busy;
   return h('div.inspector',
-    h('section.anomaly', h('h3', icon('info', 'missing'), eventTitle(ev)), h('p.mono', `${time(ev.start)} – ${time(ev.end)} UTC · ${duration(ev.minutes)}`),
+    h('section.anomaly', h('h3', icon('info', 'missing'), eventTitle(ev)), h('p.mono', `${span(ev.start, ev.end)} UTC · ${duration(ev.minutes)}`),
       h('div.chips', h('span.chip.blue', 'Informational'), h('span.chip.grey', STATUS_TEXT[ev.status]))),
     h('section.wide', h('h3', 'Source gap'), h('p', 'The original file contains missing values here. They are not QC rejections, cannot be restored or overridden, and do not block day validation.')),
     h('section.actionsCol',
@@ -171,11 +171,11 @@ function manual(ctx) {
   const vars = s.variables.filter(v => store.variables.includes(v)); // canonical order
 
   const startInput = h('input', { type: 'time', step: 60, value: sel ? time(sel.start) : '', 'aria-label': 'Start (UTC)' });
-  const endInput = h('input', { type: 'time', step: 60, value: sel ? time(sel.end) : '', 'aria-label': 'End, exclusive (UTC)' });
+  const endInput = h('input', { type: 'time', step: 60, value: sel ? time(lastMinute(sel.end)) : '', title: 'Last minute, included', 'aria-label': 'End, included (UTC)' });
   const applyInterval = () => {
     if (!startInput.value || !endInput.value) return;
     const start = `${store.day}T${startInput.value}:00Z`;
-    const end = endInput.value === '00:00' || endInput.value === '24:00' ? plusMinute(`${store.day}T23:59:00Z`) : `${store.day}T${endInput.value}:00Z`;
+    const end = plusMinute(`${store.day}T${endInput.value}:00Z`);
     if (Date.parse(end) > Date.parse(start)) set({ selection: { start, end } });
   };
   startInput.onchange = endInput.onchange = applyInterval;

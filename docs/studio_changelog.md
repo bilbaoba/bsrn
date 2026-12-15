@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Intervals match the QC flags: the interface and reports show the last minute included (an isolated flag at 12:35 is 12:35, no longer 12:35–12:36), and the chart bands are centred on the flagged samples.
+- Dragging on the chart selects only the samples inside the box; it used to add the minute before it. The typed end of a manual interval is now included.
+- The journal and the API are unchanged (half-open `start`, `end`).
+
 ## Studio 1.0.0
 
 Major refactoring of the interface around the review workflow: import → monthly analysis → daily QC → finalisation and export. Scientific algorithms, thresholds and flag semantics are unchanged. The `bsrn` package version is unchanged (0.2.1).

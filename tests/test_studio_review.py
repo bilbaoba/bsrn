@@ -288,3 +288,23 @@ def test_projection_cache_matches_full_replay_and_is_not_exposed(session):
         assert cached[0].equals(full[0]) and cached[1].equals(full[1])
     s=session.states(); s.iloc[:,:]='GOOD'
     assert session.states().ghi.iloc[5]=='SUSPECT'
+
+
+def test_anomaly_intervals_cover_exactly_the_flagged_minutes(tmp_path):
+    """Singletons, runs and both day boundaries: no extra and no lost minute."""
+    idx=pd.date_range('2026-02-01',periods=2880,freq='min',tz='UTC')
+    flag=np.zeros(len(idx)); flag[[0,755,757,758,759,1439,1440,2879]]=1
+    s=ReviewSession.create(tmp_path/'r',pd.DataFrame({'ghi':100.,'bni':100.,'dhi':20.,'flagPPLGHI':flag},index=idx),'RUN')
+    queue=[q for q in s.queue() if q['priority']!='missing']
+    assert [(q['start'][8:16],q['minutes']) for q in queue]==[('01T00:00',1),('01T12:35',1),('01T12:37',3),('01T23:59',1),('02T00:00',1),('02T23:59',1)]
+    covered=np.concatenate([s._positions(q) for q in queue])
+    assert covered.tolist()==np.flatnonzero(flag).tolist()
+    # Rejecting the anomaly at 12:35 changes that minute only.
+    q=queue[1]; e=apply(s,'REJECT',selection={'start':q['start'],'end':q['end'],'variables':['bni']})
+    assert e['affected_cells']==1 and np.flatnonzero(s.states().bni.eq('INVALID')).tolist()==[755]
+
+
+def test_report_intervals_include_their_last_minute():
+    from bsrn.studio.reports import interval
+    assert interval('2026-02-01T12:35:00Z','2026-02-01T12:36:00Z')=='2026-02-01T12:35:00Z'
+    assert interval('2026-02-01T23:00:00Z','2026-02-02T00:00:00Z')=='2026-02-01T23:00:00Z - 2026-02-01T23:59:00Z'

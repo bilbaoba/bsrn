@@ -68,6 +68,12 @@ def settle(pg, rev=None):
     pg.wait_for_timeout(150)
 
 
+def open_day(pg, day):
+    """Open a day and wait for its own chart (the previous day stays drawn while loading)."""
+    pg.evaluate(f'location.hash = "#/daily/{day}"')
+    pg.wait_for_function(f"document.querySelector('.chart')?._fullLayout?.xaxis.range[0].startsWith('{day}')")
+
+
 def test_every_view_renders(page):
     for route, selector in [('#/library', '#view .card'), ('#/monthly', '.matrix .cell'), ('#/daily/2026-06-02', '.chart .main-svg'),
                             ('#/finalize', '.checkList li'), ('#/analysis', '.analysisChart .main-svg'), ('#/versions', '.emptyState, .versionsBody')]:
@@ -96,8 +102,7 @@ def test_automatic_review_by_exception(page):
 
 
 def test_manual_flag_lifecycle_and_mode_switch(page):
-    page.evaluate('location.hash = "#/daily/2026-06-03"')
-    page.wait_for_selector('.chart .main-svg')
+    open_day(page, '2026-06-03')
     page.locator('.dayToolbar button:has-text("3 h")').click()
     before = page.evaluate('document.querySelector(".chart")._fullLayout.xaxis.range')
     page.keyboard.press('m')
@@ -105,7 +110,7 @@ def test_manual_flag_lifecycle_and_mode_switch(page):
     assert page.evaluate('document.querySelector(".chart")._fullLayout.xaxis.range') == before
     insp = page.locator('.inspectorBody')
     insp.locator('input[aria-label="Start (UTC)"]').fill('10:00')
-    end = insp.locator('input[aria-label="End, exclusive (UTC)"]')
+    end = insp.locator('input[aria-label="End, included (UTC)"]')
     end.fill('11:30'); end.dispatch_event('change')
     insp.locator('button.varChip:has-text("DNI")').click()
     insp.locator('select[aria-label=Reason]').select_option('SHADING')
@@ -131,8 +136,7 @@ def test_manual_flag_lifecycle_and_mode_switch(page):
 
 
 def test_manual_flag_on_exact_points(page):
-    page.evaluate('location.hash = "#/daily/2026-06-04"')
-    page.wait_for_selector('.chart .main-svg')
+    open_day(page, '2026-06-04')
     page.locator('.dayToolbar button:has-text("1 h")').click()
     page.keyboard.press('m')
     page.wait_for_selector('.inspector .flagForm')
@@ -155,3 +159,55 @@ def test_manual_flag_on_exact_points(page):
     insp.locator('.segmented button:has-text("Suspect")').click()
     insp.locator('button:has-text("Save changes")').click(); settle(page, 2)
     assert 'points' in page.locator('.queueItem.ledger').first.inner_text()
+
+
+def drag(pg, start, end, day='2026-06-02'):
+    """Horizontal drag on the main panel between two UTC times (HH:MM:SS)."""
+    box = pg.locator('.chart .nsewdrag').first.bounding_box()
+    x0, x1 = (box['x'] + pg.evaluate('t => document.querySelector(".chart")._fullLayout.xaxis.d2p(t)', f'{day} {t}') for t in (start, end))
+    y = box['y'] + box['height'] / 2
+    pg.mouse.move(x0, y); pg.mouse.down()
+    pg.mouse.move(x1, y, steps=8); pg.mouse.up()
+    pg.wait_for_timeout(200)
+
+
+def bands(pg):
+    """Time extent (HH:MM:SS) of the shaded bands of the main chart."""
+    return [[x[11:19] for x in b] for b in pg.evaluate(
+        'document.querySelector(".chart").layout.shapes.filter(s => s.type === "rect").map(s => [s.x0, s.x1])')]
+
+
+def test_intervals_match_the_flagged_minutes(page):
+    """A flag at 06:12 alone is the interval 06:12, never 06:12-06:13."""
+    open_day(page, '2026-06-02')
+    single = page.locator('.queueItem:has-text("06:12")')
+    assert '06:12 UTC · 1 min' in single.inner_text()
+    assert '08:45–08:56 UTC · 12 min' in page.locator('.queueItem:has-text("08:45")').inner_text()
+    # The band covers the flag-strip cell, centred on the sample, and no other sample.
+    single.click(); page.wait_for_timeout(300)
+    assert bands(page) == [['06:11:30', '06:12:30']]
+    page.locator('.dayToolbar button:has-text("1 h")').click()
+    page.keyboard.press('m')
+    page.wait_for_selector('.inspector .flagForm')
+    page.keyboard.press('b'); page.wait_for_timeout(300)
+    insp = page.locator('.inspectorBody')
+    start, end = insp.locator('input[aria-label="Start (UTC)"]'), insp.locator('input[aria-label="End, included (UTC)"]')
+    # A drag selects the samples inside the box; narrower than a minute, the nearest one.
+    for a, b, expected in [('06:11:35', '06:12:25', ('06:12', '06:12')), ('06:12:10', '06:12:40', ('06:12', '06:12')),
+                           ('06:10:30', '06:14:30', ('06:11', '06:14'))]:
+        drag(page, a, b)
+        assert (start.input_value(), end.input_value()) == expected
+    # Typing the same start and end is a one-minute interval.
+    start.fill('06:12'); start.dispatch_event('change')
+    end.fill('06:12'); end.dispatch_event('change')
+    assert '1 min ·' in insp.locator('.interval').inner_text()
+    assert ['06:11:30', '06:12:30'] in bands(page)
+    insp.locator('select[aria-label=Reason]').select_option('OTHER')
+    insp.locator('button.primary').click(); settle(page, 1)
+    assert '06:12 UTC · 1 cells' in page.locator('.queueItem.ledger').inner_text()
+    event = page.evaluate("fetch('/api/history.json').then(r => r.json())")['events'][0]
+    assert (event['selection']['start'][11:16], event['selection']['end'][11:16]) == ('06:12', '06:13')  # stored half-open
+    assert event['affected_cells'] == 1
+    # The last minute of the day stays on its own day.
+    insp.locator('button:has-text("Whole day")').click()
+    assert (start.input_value(), end.input_value()) == ('00:00', '23:59')

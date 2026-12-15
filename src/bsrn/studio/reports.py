@@ -4,6 +4,9 @@ from io import BytesIO
 import json
 from xml.sax.saxutils import escape as xml_escape
 
+import pandas as pd
+
+from bsrn.review.session import iso, utc
 from .quality import monthly_overview
 
 
@@ -44,12 +47,18 @@ def energy_rows(r):
     return [[d['day'],display(d.get('raw_ghi_wh_m2')),d.get('raw_ghi_minutes',0),display(d.get('auto_ghi_wh_m2')),d.get('auto_ghi_minutes',0),display(d.get('effective_ghi_wh_m2')),d.get('effective_ghi_minutes',0)] for d in r['stats']['daily']]
 
 
+def interval(start, end):
+    """Half-open journal interval shown with its last minute included (one minute: that minute)."""
+    last=iso(utc(end)-pd.Timedelta(minutes=1))
+    return start if last==start else start+' - '+last
+
+
 def journal_rows(r):
     for e in r['journal']:
         sel=e.get('selection',{})
         scope=', '.join(sel.get('variables',[]))
         if 'points' in sel: scope+=f" / {len(sel['points'])} exact minutes"
-        elif 'start' in sel: scope+=' / '+sel['start']+' - '+sel['end']
+        elif 'start' in sel: scope+=' / '+interval(sel['start'],sel['end'])
         elif 'target' in e: scope=f"revision {e['target']}"
         else: scope=e.get('day',e.get('event_id',''))
         yield [str(e['revision']),e['created_at'][:19]+'Z',e['operator'],e['action'], 'Control' if e['active'] is None else 'Active' if e['active'] else 'Undone',scope,' / '.join(filter(None,[e.get('reason'),e.get('comment')]))]
