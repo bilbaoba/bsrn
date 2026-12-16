@@ -51,6 +51,8 @@ export function eventRange(ev) {
 export const minutes = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 60000);
 export const fmt = (n, digits = 0) => n === null || n === undefined || Number.isNaN(n) ? '—'
   : Number(n).toLocaleString('en-GB', { maximumFractionDigits: digits, minimumFractionDigits: digits });
+/** Data version of a source file; v0 marks raw data that were never submitted. */
+export const versionLabel = v => (v === 0 ? 'RAW · v0' : 'v' + (v ?? '—'));
 export const pct = (n, d, digits = 1) => d ? `${(100 * n / d).toFixed(digits)}%` : '—';
 export const duration = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
 

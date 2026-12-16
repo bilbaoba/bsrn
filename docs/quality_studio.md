@@ -1,8 +1,8 @@
-# BSRN Quality Studio 1.1.0 — user and API guide
+# BSRN Quality Studio 1.2.0 — user and API guide
 
 Quality Studio is an optional local interface for reviewing **one-minute** BSRN station-to-archive data, one UTC station-month per workspace. The scientific algorithms, thresholds and flag semantics are those of the upstream `bsrn` package: Studio introduces no QC test, no threshold and no new flag. It records operator decisions next to the automatic results, never in place of them.
 
-Studio 1.1.0 is the version of the Studio interface; the `bsrn` package keeps its own version (0.2.1).
+Studio 1.2.0 is the version of the Studio interface; the `bsrn` package keeps its own version (0.2.1).
 
 ## Install and start
 
@@ -34,14 +34,15 @@ The commands are the same on every platform; quote paths that contain spaces. Pa
 
 ## Workflow
 
-The navigation rail follows the four steps of the work, then two read-only tools. Each view has one purpose.
+The navigation rail follows the five steps of the work, then two read-only tools. Each view has one purpose.
 
 | View | Purpose | Edits data |
 | --- | --- | --- |
 | 1. **Station Library** | Import `.dat`/`.dat.gz` files, find and open a station-month version, delete (recoverable). | No |
 | 2. **Monthly Overview** | Month-level results only: review progress, availability, automatic QC by family, anomalies to review, flag distribution per day, days needing attention, availability per component. Every cell drills down to the day. | No |
 | 3. **Daily QC** | Review automatic results by exception and declare manual flags on one UTC day. | Yes |
-| 4. **Finalize & Export** | Final check, readiness, remaining work, revision-pinned reports and exports, batch reports. | Acknowledgement only |
+| 4. **Metadata** | Check and edit the logical records LR0001–LR0009 of the file. | Yes |
+| 5. **Finalize & Export** | Final check, readiness, remaining work, revision-pinned reports and exports, creation of a new data version, batch reports. | Acknowledgement, new version |
 | Analysis | Closure scatter, day comparison, solar geometry, instrument health. | No |
 | Versions | Compare two source versions of a station-month and transfer compatible decisions. | Transfer only |
 
@@ -79,6 +80,42 @@ Switching mode with **M** keeps the day, the zoom and the selection.
   - **Delete flag** undoes it. An edited flag is undone version by version, so that the previous version does not come back. Every version remains in the journal.
 
 The plotted layer (raw, after automatic QC, final, raw vs final) and the additional panels (longwave, temperature, humidity, pressure…) are chosen in the Series menu. The splitter between the charts and the inspector can be dragged (double-click resets); both side panel and inspector can be collapsed. Layout preferences are browser-local.
+
+### Metadata
+
+The view lists the nine metadata records of the file, with the state of each one: as in the source file, edited, to check, unsaved changes, or absent. The form of the selected record is in the middle; the consistency findings and the text that will be written in the archive, compared with the source, are on the right.
+
+- **Check while typing.** Values are validated against the BSRN format (type, width, codes, ASCII only). A record with an invalid value cannot be saved. An invalid value that was already in the source file is reported, but does not prevent other changes.
+- **Save record** adds one entry to the journal, with the author, the date and an optional reason. **Undo** cancels it; **Revert to the source file** restores the original record as a new entry. Unsaved changes are kept when changing view, but not when the page is reloaded.
+- **Copy from another month** fills in the form from another file of the same station. Nothing is saved until you save the record, and change dates are not copied.
+- **Changed during this month** asks for the day, hour and minute of the change (UTC), and marks the record `*C` in the archive.
+- LR0001: the station, month and version are fixed; only the list of quantities can be edited. LR0005 (radiosonde) and LR0006 (ozone) can be added or removed. The other records are compulsory.
+- Latitude and longitude follow the BSRN convention (0–180 from the South Pole, 0–360 from 180° W); the usual coordinates are shown under the fields.
+
+**Consistency** compares the records with each other: instruments of LR0009 described in LR0008 and operating, quantities of LR0001 with an instrument, `@LR4000CONST` constants matching the pyrgeometers, coordinates close to the station directory. These findings need a human decision: they appear as one warning in the final check, to correct or to acknowledge with a justification.
+
+The source file is never modified. Edited records are written at export; every other record keeps its original bytes. Editing requires the original archive, so it is not available in the demo or in legacy workspaces.
+
+### Data versions
+
+The data version is the fourth number of LR0001. GCOS-174 allows 1 to 99, and asks for a higher version when corrected data are submitted again. **Version 0 is a Studio convention, not a BSRN version**: it marks raw data, before any quality control, and is shown as `RAW · v0`. A v0 file can be imported, reviewed and exported as a draft. It cannot be exported as a final archive: create version 1 first.
+
+**Create version…** (Finalize & Export) is available once the final check is passed. For a file that is already v1 or higher, Studio first asks whether that version was submitted to the archive:
+
+- **submitted** — the correction needs a higher version (the next free number is proposed);
+- **never submitted** — the version number is kept, and the cleaned archive is downloaded.
+
+A new version is a new file in the library, linked to the one it comes from:
+
+| Content | In the new version |
+| --- | --- |
+| Rejected values, automatic or manual | Written with the BSRN missing codes |
+| Edited metadata | Written in the records |
+| Overrides and suspect flags | Carried over as one reversible `TRANSFER` entry |
+| Reviewed anomalies, validated days | Carried over, except for days where the automatic QC finds a new anomaly |
+| Notes, acknowledgement of the final check | Stay in the previous review |
+
+The automatic QC runs again on the new file, and the final check must be passed, or its warnings acknowledged, before its final export. The previous file and its review are unchanged.
 
 ### Keyboard
 
@@ -159,6 +196,8 @@ Three layers are always distinct:
 2. **Operator decision** — journal entries: `ACCEPT` (override), `REJECT`, `SUSPECT`, `RESET` (restore), `ANNOTATE`, `TRANSFER`, with operator, time, reason, comment and exact cells.
 3. **Final flag** — the replay of the journal over the automatic result: the latest active decision wins per cell. Missing source values stay missing.
 
+`METADATA` entries replace one logical record of the header and never change measurements, flags or day validation. The latest active entry of a record wins.
+
 Event status (`REVIEW_EVENT`, `REVIEW_EVENTS`, `INVESTIGATE_EVENT`, `DEFER`, `REOPEN_EVENT`) and day validation (`VALIDATE_DAY`, `REOPEN_DAY`) never change measurement validity. A later decision on a validated day invalidates its validation.
 
 ## Python interface
@@ -185,9 +224,32 @@ ledger = s.manual_flags(day='2026-11-10')
 
 `ReviewSession.create(path, frame, 'RUN')` accepts a timezone-aware, unique, minute-aligned UTC month with upstream column names (`ghi`, `bni`, `dhi`, `lwd`, …) and flags from `run_qc`; missing sentinels must already be NaN. Pass `qc_mode='upstream'` when the flags were computed by the installed `bsrn` (this enables test diagnostics), `qc_mode='none'` for untested data. Selections are half-open intervals (`start`, `end`; the single minute 12:35 is `12:35`, `12:36`, which the interface displays as 12:35) or exact minutes (`points`), with variables.
 
+The metadata records can also be read and rewritten without Studio:
+
+```python
+from bsrn.archive import header
+
+raw = open('run1126.dat', 'rb').read()
+fields = header.read_header(raw)['0008']['fields']
+fields['instruments'][0]['operating'] = True
+clean, errors, notices = header.validate_record('0008', fields)
+if not errors:
+    raw = header.rewrite(raw, {'0008': clean}, version=2)   # every other record keeps its bytes
+```
+
 The flag registry `bsrn.review.flags` is the single description of tests used by the engine, the API and the interface: family, label, target variables (identical to upstream masking, tested), required inputs and condition text.
 
-## HTTP API (1.0.0 changes)
+## HTTP API
+
+### 1.2.0
+
+- `GET /api/metadata?revision=N` returns the metadata records (fields, archive text, problems) and the consistency findings; `GET /api/metadata/specs` describes the fields; `GET /api/metadata/from?source=ID&record=0008` reads a record of another month of the same station.
+- `POST /api/metadata/preview` (`record`, `fields`) validates without saving. `POST /api/metadata` (`record`, `fields`, `comment`, `operator`, `expected_revision`) saves; `fields: null` removes LR0005 or LR0006.
+- `POST /api/versions/create` (`version`, `operator`, `expected_revision`) creates a data version and returns its workspace `id` and what was carried over.
+- `GET /api/final-check` adds the `header` check and `source_version`; `GET /api/library` adds `parent` to each file.
+- `GET /api/archive` refuses the final export of a v0 file; drafts remain available.
+
+### 1.0.0
 
 - `GET /api/state` adds `registry` (families, tests, variables) and `diagnostics` (whether test limits can be recomputed); `flag_targets` is replaced by the registry.
 - `GET /api/day/{day}` adds `diagnostics` (per test: condition, references and limits, test quantities) and `ledger` (active manual flags of the day with origin, revision, cells and exact runs). The previous `bounds` field is removed.
@@ -201,7 +263,7 @@ The other endpoints are unchanged: library, import, monthly overview, final chec
 - `snapshot.npz`: immutable numeric snapshot (raw values, derived context, original automatic flags), loaded with `allow_pickle=False` and checksummed.
 - `review.sqlite`: append-only events with revision, time, operator, reason, comment, exact selection and changed cell ranges. Triggers forbid update and delete; writes use `BEGIN IMMEDIATE` and an expected revision.
 
-Replay follows revision order. `UNDO`/`REDO` append events; an edit (`replaces`) deactivates the edited decision while it is active itself. Recent projections are cached by journal state and are never exposed for mutation. Back up a workspace (snapshot and journal together) while Studio is stopped. New journal actions (`REVIEW_EVENTS`, `replaces`) cannot be replayed by older Studio releases: do not downgrade a workspace that contains them.
+Replay follows revision order. `UNDO`/`REDO` append events; an edit (`replaces`) deactivates the edited decision while it is active itself. Recent projections are cached by journal state and are never exposed for mutation. Back up a workspace (snapshot and journal together) while Studio is stopped. New journal actions (`REVIEW_EVENTS`, `replaces`) cannot be replayed by older Studio releases, and metadata edits (`METADATA`) are ignored by them without warning: do not downgrade a workspace that contains them.
 
 ## Scope and limitations
 

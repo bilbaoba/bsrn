@@ -5,7 +5,7 @@ import { store } from '../core/store.js';
 import * as api from '../core/api.js';
 import { loadCatalogue, refreshSession, loadDay, operator, writable } from '../core/actions.js';
 import { simpleChart } from '../components/timechart.js';
-import { varLabel, fmt } from '../core/qc.js';
+import { varLabel, fmt, versionLabel } from '../core/qc.js';
 
 export function mount(root) {
   let generation = 0;
@@ -20,7 +20,7 @@ export function mount(root) {
       return clear(body, h('section.card.emptyState', icon('layers', 'big'), h('h2', 'No other version of this station-month'),
         h('p', 'Import a different source file for the same station and month to compare it with the active review.')));
     }
-    const source = h('select', { 'aria-label': 'Source version' }, choices.map(w => h('option', { value: w.id }, `${w.filename} · ${(w.content_sha256 || w.id).slice(0, 12)} · r${w.revision}`)));
+    const source = h('select', { 'aria-label': 'Source version' }, choices.map(w => h('option', { value: w.id }, `${w.filename} · ${versionLabel(w.source_version)} · ${(w.content_sha256 || w.id).slice(0, 12)} · r${w.revision}`)));
     const results = h('div.versionResults');
     source.onchange = () => compare(source.value, results);
     clear(body, h('section.card', h('div.controls', h('label.field.inline', h('span', 'Compare with (transfer from)'), source),

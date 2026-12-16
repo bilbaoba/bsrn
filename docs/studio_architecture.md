@@ -1,4 +1,4 @@
-# Studio 1.1.0 — architecture
+# Studio 1.2.0 — architecture
 
 Studio separates three concerns that were previously interleaved: the scientific engine (Python, no web dependency), the HTTP service (a thin FastAPI layer), and the interface (native ES modules, no build step). Scientific results are computed once, server-side; the browser only displays them and sends journaled commands.
 
@@ -10,6 +10,9 @@ Studio separates three concerns that were previously interleaved: the scientific
 | `bsrn.review.session` | `ReviewSession`: immutable snapshot, append-only SQLite journal, deterministic replay, queue of anomalies, day summaries, monthly quality, manual-flag ledger (`manual_flags`). Edits (`replaces`) and undo/redo are resolved in `_active`. A small LRU (4 entries) caches projections by journal state; it returns copies. |
 | `bsrn.review.missing` | Applicability of flags when inputs are missing (inputs come from the registry). |
 | `bsrn.studio.evidence` | Read-only test diagnostics for a day: limits, references and test quantities recomputed with upstream formulas, only when the workspace was flagged by the installed upstream version. A parity test checks they reproduce the upstream flags exactly. |
+| `bsrn.archive.header` | Reads, validates, cross-checks and rewrites LR0001–LR0009 with the `LR*` models and `LR_SPECS`. No dependency on Studio. |
+| `bsrn.studio.metadata` | Current header = source records + active `METADATA` entries; preview, save, findings for the final check. |
+| `bsrn.studio.versions` | Carries a review over to the version created from it. |
 | `bsrn.studio.quality`, `reports`, `archives`, `analysis`, `library`, `auth` | Unchanged responsibilities: monthly overview and final check, reports, archive rewriting, analysis tools, station library, profiles. |
 | `bsrn.studio.app` | FastAPI routes, local-only guard, session token, permissions, static assets (explicit media type per suffix). |
 | `bsrn.studio.server` | Port reservation, browser launch once the server accepts connections, shutdown. |
@@ -49,7 +52,7 @@ assets/
     timechart.js        stacked panels on one UTC axis: zoom, interval/box selection, click
     calendar.js         month calendar with day status
   js/views/
-    library.js monthly.js daily.js dailychart.js inspector.js finalize.js analysis.js versions.js
+    library.js monthly.js daily.js dailychart.js inspector.js metadata.js finalize.js analysis.js versions.js
 ```
 
 State keys:
@@ -76,11 +79,15 @@ Views subscribe and re-render only the parts whose keys changed. Day loads are g
 2. **Monthly:** `GET /api/monthly-overview?revision=N`, cached per revision.
 3. **Daily:** `GET /api/day/{day}` → raw, automatic, effective and manual layers, flags, diagnostics, ledger.
 4. **Action:** `POST /api/action` → new revision → refresh the state and the day.
-5. **Finalize:** `GET /api/final-check`, `/api/report`, `/api/archive`, `/api/export.csv`, `/api/history.json`.
+5. **Metadata:** `GET /api/metadata?revision=N` → form → `POST /api/metadata/preview` while typing → `POST /api/metadata` → new revision.
+6. **Finalize:** `GET /api/final-check`, `/api/report`, `/api/archive`, `/api/export.csv`, `/api/history.json`.
+7. **New version:** `POST /api/versions/create` → final check → `header.rewrite(version=n)` → ordinary import, with the automatic QC → `carry_over` fills in the new journal before the workspace is listed.
 
 ## Invariants
 
 - Source files, snapshots and automatic flags are immutable; decisions live only in the journal.
+- The header of an export is the source header with the edited records replaced; all other bytes before the data are identical to the source.
+- A version is never overwritten: a new version is a new workspace with a link to its parent.
 - Automatic result, operator decision and final flag are computed and displayed separately.
 - Day validation and anomaly status never change measurement validity.
 - No file of a workspace stays open between two operations: use `contextlib.closing` with `sqlite3.connect`, whose own context manager does not close. Text files always state their encoding.

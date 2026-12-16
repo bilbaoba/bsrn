@@ -65,7 +65,7 @@ LR_SPECS = {
         "latitude":                {"label": "Latitude [degrees, 0 is Southpole, positive is northward]", "format": "F7.3", "missing": None, "mandatory": True, "default": None, "validate_func": "latitude_validateFunction"},
         "longitude":               {"label": "Longitude [degrees, 0 is 180W, positive is eastwards]", "format": "F7.3", "missing": None, "mandatory": True, "default": None, "validate_func": "longitude_validateFunction"},
         "altitude":                {"label": "Altitude [m above the sea]", "format": "I4", "missing": None, "mandatory": True, "default": None, "validate_func": "I4_validateFunction"},
-        "synop":                   {"label": "Identification od 'SYNOP' station", "format": "A5", "missing": "XXXXX", "mandatory": False, "default": None, "validate_func": "A5_validateFunction"},
+        "synop":                   {"label": "Identification of 'SYNOP' station", "format": "A5", "missing": "XXXXX", "mandatory": False, "default": None, "validate_func": "A5_validateFunction"},
         "horizonChange":           {"label": "Is horizon changed this month ?", "format": "L", "missing": None, "mandatory": True, "default": False, "validate_func": "L_validateFunction"},
         "horizonChangeDay":        {"label": "Day", "format": "I2", "missing": -1, "mandatory": False, "default": None, "validate_func": "day_validateFunction"},
         "horizonChangeHour":       {"label": "Hour", "format": "I2", "missing": -1, "mandatory": False, "default": None, "validate_func": "hour_validateFunction"},
@@ -94,7 +94,7 @@ LR_SPECS = {
         "changeDay":        {"label": "Day", "format": "I2", "missing": -1, "mandatory": False, "default": None, "validate_func": "day_validateFunction"},
         "changeHour":       {"label": "Hour", "format": "I2", "missing": -1, "mandatory": False, "default": None, "validate_func": "hour_validateFunction"},
         "changeMinute":     {"label": "Minute", "format": "I2", "missing": -1, "mandatory": False, "default": None, "validate_func": "minute_validateFunction"},
-        "operating":        {"label": "Is ozone measurements opérating ?", "format": "A1", "missing": None, "mandatory": True, "default": False, "validate_func": "L_validateFunction"},
+        "operating":        {"label": "Is ozone measurements operating ?", "format": "A1", "missing": None, "mandatory": True, "default": False, "validate_func": "L_validateFunction"},
         "manufacturer":     {"label": "Manufacturer", "format": "A30", "missing": None, "mandatory": True, "default": None, "validate_func": "A30_validateFunction"},
         "location":         {"label": "Location", "format": "A25", "missing": None, "mandatory": True, "default": None, "validate_func": "A25_validateFunction"},
         "distanceFromSite": {"label": "Distance from radiation site [km]", "format": "I3", "missing": None, "mandatory": True, "default": None, "validate_func": "I3_validateFunction"},
@@ -155,6 +155,16 @@ LR_SPECS = {
         "stdErrorCalibCoeff3":       {"label": "Standard error of cal. coeff. (band 3 of spectr. instr.)", "format": "F12.4", "missing": -1.0, "mandatory": False, "default": None, "validate_func": "F12.4_validateFunction"},
         "remarksOnCalib1":           {"label": "Remarks on calibration, e.g. units of cal. coeff.", "format": "A80", "missing": "XXX", "mandatory": False, "default": None, "validate_func": "A80_validateFunction"},
         "remarksOnCalib2":           {"label": "Remarks on calibration (continued)", "format": "A80", "missing": "XXX", "mandatory": False, "default": None, "validate_func": "A80_validateFunction"}
+    },
+    # One entry per line of LR0009: the instrument that measures one quantity from a date on.
+    "LR0009": {
+        "change":                    {"label": "Is assignment changed this month ?", "format": "L", "missing": None, "mandatory": True, "default": False, "validate_func": "L_validateFunction"},
+        "changeDay":                 {"label": "Day", "format": "I2", "missing": -1, "mandatory": False, "default": None, "validate_func": "day_validateFunction"},
+        "changeHour":                {"label": "Hour", "format": "I2", "missing": -1, "mandatory": False, "default": None, "validate_func": "hour_validateFunction"},
+        "changeMinute":              {"label": "Minute", "format": "I2", "missing": -1, "mandatory": False, "default": None, "validate_func": "minute_validateFunction"},
+        "radiationQuantityMeasured": {"label": "Radiation quantity measured", "format": "I9", "missing": None, "mandatory": True, "default": None, "validate_func": "quantities_validateFunction"},
+        "identification":            {"label": "Identification number of the instrument", "format": "I5", "missing": None, "mandatory": True, "default": None, "validate_func": "I5_validateFunction"},
+        "numOfBand":                 {"label": "Number of band (for spectral instruments)", "format": "I2", "missing": -1, "mandatory": False, "default": None, "validate_func": "I2_validateFunction"}
     },
     "LR0100": {
         "yearMonth":   {"label": "Year and month of measurement ('YYYY-MM')", "format": "A7", "missing": None, "mandatory": True, "default": None, "validate_func": "genericValidateFunction"},

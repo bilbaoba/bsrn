@@ -83,14 +83,17 @@ export function stepDay(offset) {
  * Append one journal command. Returns the saved event, or null when nothing changed.
  * NO_CHANGE and revision conflicts are reported, never retried silently.
  */
-export async function commit(action, payload = {}, { quiet = false } = {}) {
+export const commit = (action, payload = {}, options = {}) => write('/api/action', { action, ...payload }, options);
+
+/** Save one metadata record (null removes it) as a journal entry. */
+export const saveMetadata = (record, fields, comment = '') => write('/api/metadata', { record, fields, comment });
+
+async function write(url, payload, { quiet = false } = {}) {
   if (store.busy || !store.session) return null;
   if (!writable()) { toast('This profile is read-only.', 'error'); return null; }
   set({ busy: true, saving: 'saving' });
   try {
-    const event = await api.post('/api/action', {
-      action, operator: operator(), expected_revision: store.session.revision, ...payload,
-    });
+    const event = await api.post(url, { operator: operator(), expected_revision: store.session.revision, ...payload });
     await refreshSession();
     await loadDay(store.day, { force: true });
     set({ saving: 'saved' });
@@ -110,7 +113,7 @@ const VERBS = {
   ACCEPT: 'Override saved', REJECT: 'Reject saved', SUSPECT: 'Suspect flag saved', RESET: 'Automatic result restored',
   ANNOTATE: 'Note saved', UNDO: 'Undone', REDO: 'Redone', VALIDATE_DAY: 'Day validated', REOPEN_DAY: 'Day reopened',
   REVIEW_EVENT: 'Anomaly marked reviewed', REVIEW_EVENTS: 'Anomalies marked reviewed', DEFER: 'Anomaly deferred',
-  INVESTIGATE_EVENT: 'Anomaly under investigation', REOPEN_EVENT: 'Anomaly reopened',
+  METADATA: 'Metadata record saved', INVESTIGATE_EVENT: 'Anomaly under investigation', REOPEN_EVENT: 'Anomaly reopened',
 };
 function describe(e) {
   const verb = e.replaces ? 'Flag updated' : VERBS[e.action] || e.action;
@@ -118,13 +121,16 @@ function describe(e) {
 }
 
 // Undo/redo operate on the journal: the last active entry, the last undone entry.
+// Metadata entries are left out: they are undone from the Metadata view or the journal.
 export function undoTarget() {
   return [...(store.session?.history || [])].reverse()
-    .find(e => e.active === true && !['UNDO', 'REDO', 'ACK_FINAL_CHECK'].includes(e.action))?.revision;
+    .find(e => e.active === true && !['UNDO', 'REDO', 'ACK_FINAL_CHECK', 'METADATA'].includes(e.action))?.revision;
 }
 export function redoTarget() {
   let stack = [];
-  for (const e of store.session?.history || []) {
+  const events = store.session?.history || [];
+  for (const e of events) {
+    if ((e.target ? events[e.target - 1] : e).action === 'METADATA') continue;
     if (e.action === 'UNDO') stack.push(e.target);
     else if (e.action === 'REDO') stack = stack.filter(x => x !== e.target);
     else stack = [];
@@ -135,6 +141,14 @@ export const undo = () => { const t = undoTarget(); return t ? commit('UNDO', { 
 export const redo = () => { const t = redoTarget(); return t ? commit('REDO', { target: t }) : null; };
 export const undoRevision = revision => commit('UNDO', { target: revision });
 export const redoRevision = revision => commit('REDO', { target: revision });
+
+/** Write the reviewed file as a new data version and open it. */
+export async function createVersion(version) {
+  const r = await api.post('/api/versions/create', { version, operator: operator(), expected_revision: store.session.revision });
+  await loadCatalogue();
+  await openWorkspace(r.id);
+  return r;
+}
 
 export async function deleteWorkspace(w) {
   await api.remove(`/api/library/${encodeURIComponent(w.id)}?revision=${w.revision}&dataset_id=${encodeURIComponent(w.dataset_id)}`);

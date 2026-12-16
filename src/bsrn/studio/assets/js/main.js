@@ -3,19 +3,21 @@
 import { $, h, clear, icon, modal, toast, isTyping, promptText } from './core/dom.js';
 import { store, set, subscribe, prefs } from './core/store.js';
 import { loadCatalogue, openWorkspace, loadDay, go, operator } from './core/actions.js';
-import { pct } from './core/qc.js';
+import { pct, versionLabel } from './core/qc.js';
 import * as library from './views/library.js';
 import * as monthly from './views/monthly.js';
 import * as daily from './views/daily.js';
+import * as metadata from './views/metadata.js';
 import * as finalize from './views/finalize.js';
 import * as analysis from './views/analysis.js';
 import * as versions from './views/versions.js';
 
 const VIEWS = {
-  library: { module: library, icon: 'library', label: 'Station Library', title: 'Station Library', step: 'Step 1 of 4 · Import, browse and manage monthly station files.' },
-  monthly: { module: monthly, icon: 'calendar', label: 'Monthly Overview', title: 'Monthly Overview', step: 'Step 2 of 4 · Assess the month and choose the days to inspect.', workspace: true },
-  daily: { module: daily, icon: 'pulse', label: 'Daily QC', title: 'Daily Quality Control', step: 'Step 3 of 4 · Review automatic results by exception, declare manual flags.', workspace: true },
-  finalize: { module: finalize, icon: 'report', label: 'Finalize & Export', title: 'Finalize & Export', step: 'Step 4 of 4 · Check publication readiness and export the reviewed revision.', workspace: true },
+  library: { module: library, icon: 'library', label: 'Station Library', title: 'Station Library', step: 'Step 1 of 5 · Import, browse and manage monthly station files.' },
+  monthly: { module: monthly, icon: 'calendar', label: 'Monthly Overview', title: 'Monthly Overview', step: 'Step 2 of 5 · Assess the month and choose the days to inspect.', workspace: true },
+  daily: { module: daily, icon: 'pulse', label: 'Daily QC', title: 'Daily Quality Control', step: 'Step 3 of 5 · Review automatic results by exception, declare manual flags.', workspace: true },
+  metadata: { module: metadata, icon: 'note', label: 'Metadata', title: 'Metadata', step: 'Step 4 of 5 · Check and edit the logical records LR0001–LR0009 of the file.', workspace: true },
+  finalize: { module: finalize, icon: 'report', label: 'Finalize & Export', title: 'Finalize & Export', step: 'Step 5 of 5 · Check publication readiness and export the reviewed revision.', workspace: true },
   analysis: { module: analysis, icon: 'chart', label: 'Analysis', title: 'Analysis', step: 'Read-only scientific diagnostics for the active month.', workspace: true, secondary: true },
   versions: { module: versions, icon: 'layers', label: 'Versions', title: 'File Versions', step: 'Compare source versions of the same station-month and transfer compatible decisions.', workspace: true, secondary: true },
 };
@@ -52,7 +54,7 @@ function contextBar() {
     const months = h('select', { 'aria-label': 'Month and source file', onchange: e => switchWorkspace(e.target.value) },
       workspaces.filter(w => w.station === m.station).sort((a, b) => b.month.localeCompare(a.month)).map(w =>
         h('option', { value: w.id, selected: w.id === store.workspaceId },
-          w.month + (workspaces.filter(x => x.station === w.station && x.month === w.month).length > 1 ? ` · ${(w.content_sha256 || w.id).slice(0, 8)}` : ''))));
+          w.month + (workspaces.filter(x => x.station === w.station && x.month === w.month).length > 1 ? ` · ${versionLabel(w.source_version)} · ${(w.content_sha256 || w.id).slice(0, 8)}` : ''))));
     bar.append(h('label.ctx', icon('pin'), h('span.ctxLabel', 'Station'), station),
       h('label.ctx', icon('calendar'), h('span.ctxLabel', 'Month'), months));
   } else {
@@ -62,7 +64,7 @@ function contextBar() {
   const info = [`QC mode: ${m.qc_mode}`, `bsrn ${m.bsrn_version}`, `Snapshot SHA-256 ${m.snapshot_sha256.slice(0, 16)}…`,
     active?.content_sha256 ? `Source SHA-256 ${active.content_sha256.slice(0, 16)}…` : null, 'Resolution: 1 min · UTC'].filter(Boolean).join('\n');
   bar.append(h('span.ctx', icon('file'), h('span.ctxLabel', 'Source file'),
-    h('span.chip.teal', file + (active?.source_version ? ` (v${active.source_version})` : '')),
+    h('span.chip.teal', file + (active?.archive ? ` (${versionLabel(active.source_version)})` : '')),
     h('span.infoDot', { title: info, tabindex: 0, 'aria-label': info }, icon('info'))));
   bar.append(h('span.ctx', icon('layers'), h('span.ctxLabel.keep', 'Revision'), h('strong', 'r' + s.revision)));
   const validated = s.days.filter(d => d.validated).length;
@@ -119,7 +121,8 @@ function helpDialog() {
         h('li', h('strong', 'Station Library'), ' — import monthly station-to-archive files (.dat / .dat.gz); identical content reopens its saved review.'),
         h('li', h('strong', 'Monthly Overview'), ' — availability, aggregated test results, flag distribution and the days that need attention.'),
         h('li', h('strong', 'Daily QC'), ' — automatic results stand by default. Review each anomaly (one click), override a test only when the data are valid, and declare manual flags from expertise.'),
-        h('li', h('strong', 'Finalize & Export'), ' — final check, reports and the cleaned BSRN archive for the exact revision.'))),
+        h('li', h('strong', 'Metadata'), ' — contacts, station, instruments and other header records, checked against each other.'),
+        h('li', h('strong', 'Finalize & Export'), ' — final check, reports, the cleaned BSRN archive for the exact revision and the next data version.'))),
       h('section', h('h3', 'Reading flags'), h('ul.legendList',
         h('li', h('i.sw.auto'), 'Automatic test failure (excluded by default)'),
         h('li', h('i.sw.override'), 'Operator override — data kept despite the test'),
@@ -135,7 +138,7 @@ function helpDialog() {
 function renderChrome() {
   clear($('#helpButton'), icon('help'));
   clear($('#operatorChip'), icon('user'), h('span', operator()), store.catalogue?.role === 'executive' ? h('small', ' · read-only') : null);
-  $('#versionPill').textContent = 'v' + (store.session?.version || prefs.get('version', '1.1.0'));
+  $('#versionPill').textContent = 'v' + (store.session?.version || prefs.get('version', '1.2.0'));
 }
 
 subscribe(changed => {

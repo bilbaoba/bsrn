@@ -275,7 +275,7 @@ export function mount(root) {
           h('td', 'r' + e.revision), h('td', e.created_at.slice(0, 16).replace('T', ' ')), h('td', e.operator),
           h('td', e.action.replaceAll('_', ' ').toLowerCase() + (e.review_origin ? ` (${e.review_origin})` : '') + (e.replaces ? ` · edits r${e.replaces}` : '')),
           h('td', e.selection ? `${(e.selection.points?.[0] || e.selection.start).slice(5, 10)} ${e.selection.points ? `${time(e.selection.points[0])} · ${e.selection.points.length} points` : span(e.selection.start, e.selection.end)} ${e.selection.variables.map(varLabel).join(',')}`
-            : e.day || (e.target ? 'r' + e.target : '') || (e.event_ids ? `${e.event_ids.length} anomalies` : e.event_id || '')),
+            : e.day || (e.record ? 'LR' + e.record : '') || (e.target ? 'r' + e.target : '') || (e.event_ids ? `${e.event_ids.length} anomalies` : e.event_id || '')),
           h('td', [reasonLabel(e.reason), e.comment].filter(Boolean).join(' — ')),
           h('td', e.active === undefined ? '' : e.active ? 'active' : 'undone'),
           h('td', !writable() || e.active === undefined || ['UNDO', 'REDO'].includes(e.action) ? null

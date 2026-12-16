@@ -5,7 +5,7 @@ export const store = {
   catalogue: null,      // GET /api/library
   workspaceId: null,    // active station-month (null in standalone mode)
   session: null,        // GET /api/state for the active workspace
-  view: 'library',      // library | monthly | daily | finalize | analysis | versions
+  view: 'library',      // library | monthly | daily | metadata | finalize | analysis | versions
   day: null,            // active UTC day (YYYY-MM-DD), shared by every view
   dayData: null,        // GET /api/day/{day}
   mode: 'auto',         // daily QC mode: auto | manual

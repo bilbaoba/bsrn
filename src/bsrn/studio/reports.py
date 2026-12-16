@@ -27,7 +27,8 @@ def report_data(session, events, source_meta=None):
                 dataset_id=m['dataset_id'], snapshot_sha256=m['snapshot_sha256'],
                 source_sha256=(source_meta or {}).get('content_sha256'),
                 source_file_sha256=(source_meta or {}).get('file_sha256'), studio_version=__version__, report_schema=1,
-                source_name=(source_meta or {}).get('filename'),
+                source_name=(source_meta or {}).get('filename'), source_version=(source_meta or {}).get('source_version'),
+                parent_version=(source_meta or {}).get('parent'),
                 bsrn_version=m['bsrn_version'], qc_mode=m['qc_mode'], provenance=m['provenance'],
                 review_status='All days reviewed' if stats['validated_days']==stats['total_days'] else 'Draft / review in progress',
                 stats=stats, journal=[dict(e, active=active.get(e['revision'])) for e in events],
@@ -61,6 +62,7 @@ def journal_rows(r):
         if 'points' in sel: scope+=f" / {len(sel['points'])} exact minutes"
         elif 'start' in sel: scope+=' / '+interval(sel['start'],sel['end'])
         elif 'target' in e: scope=f"revision {e['target']}"
+        elif 'record' in e: scope='LR'+e['record']
         else: scope=e.get('day',e.get('event_id',''))
         yield [str(e['revision']),e['created_at'][:19]+'Z',e['operator'],e['action'], 'Control' if e['active'] is None else 'Active' if e['active'] else 'Undone',scope,' / '.join(filter(None,[e.get('reason'),e.get('comment')]))]
 

@@ -222,12 +222,9 @@ def lr0008_get_bsrn_format(self, anyChange=False, printLr=False, LR0009Format=Fa
     ch = self._private["change"]
     t_str = f" {v['changeDay']} {v['changeHour']} {v['changeMinute']}" if ch else " -1 -1 -1"
     if LR0009Format:
-        rq = int(self._private["radiationQuantityMeasured"])
-        ident = int(self._private["identification"])
-        nb = self._private["numOfBand"]
-        if nb is None:
-            nb = -1
-        thisFormat = f"{t_str}         {rq} {ident} {nb}"
+        thisFormat = (
+            f"{t_str} {v['radiationQuantityMeasured']} {v['identification']} {v['numOfBand']}"
+        )
     else:
         c1 = f"{t_str} {'Y' if self._private['operating'] else 'N'}"
         c2 = (
@@ -260,6 +257,19 @@ def lr0008_get_bsrn_format(self, anyChange=False, printLr=False, LR0009Format=Fa
         h = f"{'*C000' if anyChange else '*U000'}{'9' if LR0009Format else '8'}\n"
         thisFormat = h + thisFormat
     return thisFormat
+
+
+def lr0009_get_bsrn_format(self):
+    """
+    Emit one LR0009 line, ``(3(X,I2),X,I9,X,I5,X,I2)``, without the record marker.
+
+    LR0009 holds one such line per quantity and change date.
+    """
+    self.stop_if_values_missing("LR0009")
+    v = {name: self.get_format_value(name) for name in self._params.keys()}
+    ch = self._private["change"]
+    t_str = f" {v['changeDay']} {v['changeHour']} {v['changeMinute']}" if ch else " -1 -1 -1"
+    return f"{t_str} {v['radiationQuantityMeasured']} {v['identification']} {v['numOfBand']}"
 
 
 def lr4000const_get_bsrn_format(self, method=1):
@@ -371,6 +381,7 @@ _FORMATTERS = {
     "LR0006": lr0006_get_bsrn_format,
     "LR0007": lr0007_get_bsrn_format,
     "LR0008": lr0008_get_bsrn_format,
+    "LR0009": lr0009_get_bsrn_format,
     "LR0100": lr0100_get_bsrn_format,
     "LR0300": lr0300_get_bsrn_format,
     "LR4000": lr4000_get_bsrn_format,

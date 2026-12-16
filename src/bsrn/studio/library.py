@@ -1,5 +1,6 @@
 """Persistent station/month/version catalogue. Workspaces remain independently portable."""
 from pathlib import Path
+import gzip
 import hashlib
 import re
 import shutil
@@ -77,10 +78,12 @@ class Library:
             if not self.permitted(m['station']): continue
             summary=self._catalogue_summary(p,m)
             meta=read_json(p/'source.json') if (p/'source.json').exists() else {}
-            rows.append(dict(id=p.name,dataset_id=m['dataset_id'],station=m['station'],station_name=meta.get('station_name',m['station']),month=m['start'][:7],filename=meta.get('filename','Legacy workspace'),source_version=meta.get('source_version'),revision=summary['revision'],days=summary['days'],validated=summary['validated'],pending=summary['pending'],archive=bool(meta),content_sha256=meta.get('content_sha256'),imported_at=m['created_at']))
+            rows.append(dict(id=p.name,dataset_id=m['dataset_id'],station=m['station'],station_name=meta.get('station_name',m['station']),month=m['start'][:7],filename=meta.get('filename','Legacy workspace'),source_version=meta.get('source_version'),parent=meta.get('parent'),revision=summary['revision'],days=summary['days'],validated=summary['validated'],pending=summary['pending'],archive=bool(meta),content_sha256=meta.get('content_sha256'),imported_at=m['created_at']))
         return sorted(rows,key=lambda x:(x['station'],x['month'],x['imported_at']),reverse=False)
 
-    def import_archive(self,name,payload):
+    def import_archive(self,name,payload,*,parent=None,prepare=None):
+        """Validate an archive and create its workspace. A version created by Studio has a
+        ``parent`` and a ``prepare`` callable, which starts its journal before it is listed."""
         station,year,month,_=archives.identity(name); self.guard(station,True)
         raw=archives.unpack(name,payload)
         key=hashlib.sha256(f'{station}:{year}:{month}:'.encode()+raw).hexdigest()
@@ -97,8 +100,9 @@ class Library:
             with staging(self.root,'.import-') as tmp:
                 stage=tmp/'workspace'
                 from_dataset(ds,stage,clear_sky=self.clear_sky) if self.clear_sky else from_dataset(ds,stage)
+                carried=prepare(ReviewSession.open(stage)) if prepare else None
                 (stage/'source.bin').write_bytes(payload)
-                write_json(stage/'source.json',dict(info,filename=name,file_sha256=hashlib.sha256(payload).hexdigest(),content_sha256=hashlib.sha256(raw).hexdigest()),indent=2)
+                write_json(stage/'source.json',dict(info,**({'parent':parent} if parent else {}),filename=name,file_sha256=hashlib.sha256(payload).hexdigest(),content_sha256=hashlib.sha256(raw).hexdigest()),indent=2)
                 try:
                     move_folder(stage,self.root/key)
                 except OSError:
@@ -106,7 +110,30 @@ class Library:
                     self.get(key,True); meta,_=self.source(key)
                     if meta['content_sha256']!=hashlib.sha256(raw).hexdigest(): raise ValueError('Existing workspace content hash mismatch')
                     return dict(id=key,status='existing',filename=name,content_sha256=meta['content_sha256'])
-            return dict(id=key,status='imported',filename=name,validation=info,distinct_version=previous,content_sha256=hashlib.sha256(raw).hexdigest())
+            return dict(id=key,status='imported',filename=name,validation=info,distinct_version=previous,content_sha256=hashlib.sha256(raw).hexdigest(),**({'carried':carried} if parent else {}))
+
+    def create_version(self,key,version,*,expected_revision,operator):
+        """Write the reviewed data and edited metadata as a new, higher data version."""
+        from bsrn.archive.header import rewrite
+        from bsrn.review.session import Conflict
+        from .quality import final_check
+        from .versions import carry_over
+        with self.lock:
+            session=self.get(key,write=True); events=session.history()
+            if len(events)!=expected_revision: raise Conflict('The review changed; check it again before creating a version')
+            meta,_=self.source(key); current=meta['source_version']
+            if type(version) is not int or not current<version<=99: raise ValueError(f'Choose a version between {current+1} and 99')
+            month=session.manifest['start'][:7]
+            if any((w['station'],w['month'],w['source_version'])==(meta['station'],month,version) for w in self.catalogue()):
+                raise ValueError(f'Version {version} of {month} is already in the library: choose a higher number, or delete it first')
+            if not isinstance(operator,str) or not operator.strip() or len(operator)>100: raise ValueError('Operator required')
+            check,raw=final_check(session,events,lambda: self.source(key))
+            if not check['archive_ready']: raise ValueError('Final check not passed: resolve the blockers and acknowledge the warnings first')
+            raw=rewrite(raw,{},version=version)
+            name=meta['filename'].lower().removesuffix('.gz')+'.gz'
+            origin=dict(id=key,version=current,revision=len(events),dataset_id=session.manifest['dataset_id'])
+            return self.import_archive(name,gzip.compress(raw,mtime=0),parent=origin,
+                                       prepare=lambda child: carry_over(session,events,child,operator=operator.strip(),origin=origin))
 
     def adopt(self,path):
         """Copy a previous standalone workspace, including a consistent journal backup."""

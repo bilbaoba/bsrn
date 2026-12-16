@@ -1,5 +1,25 @@
 # Changelog
 
+## Studio 1.2.0
+
+Metadata editing and data versions. Existing libraries and workspaces open unchanged; an older Studio ignores metadata edits without warning and exports the original header, so do not go back to an older release once a file has some. No scientific algorithm, threshold or flag changed, and no new dependency.
+
+### Metadata
+
+- New **Metadata** view (step 4 of 5): edit LR0001–LR0009 with forms built from `LR_SPECS`, validation while typing, comparison with the source text, copy from another month, undo.
+- The final check has a new item, "Metadata records (LR0001–LR0009)". Inconsistencies are warnings to correct or acknowledge, so a file that passed without warning in 1.1.0 may now ask for an acknowledgement.
+
+### Data versions
+
+- **Create version…** writes the cleaned data and edited metadata as a new version in the library, and carries over the review.
+- Version 0 marks raw data (Studio convention, shown as `RAW · v0`). Its final export is refused: create version 1 first.
+
+### `bsrn.archive`
+
+- New `bsrn.archive.header` (read, validate, cross-check, rewrite) and `LR0009` model.
+- Validators accept values they wrongly refused: latitudes and longitudes such as 69.1, e-mail addresses with several domain levels or a long extension, telephone numbers with parentheses, dots, slashes or hyphens.
+- `LR0008.get_bsrn_format(LR0009Format=True)` aligns quantity codes of two or three digits.
+
 ## Studio 1.1.0
 
 Compatibility with Windows, macOS, Linux and WSL (see the [test report](studio_test_report.md) for what was run). No new runtime dependency; existing libraries and workspaces open unchanged.

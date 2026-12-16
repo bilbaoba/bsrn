@@ -619,7 +619,7 @@ def telephone_validateFunction(value):
         From :func:`A_validateFunction` or if pattern does not match.
     """
     A_validateFunction(value, 20)
-    telephoneRegex = r"^[+]?[\d\s]{8,20}$"
+    telephoneRegex = r"^[+]?[\d\s()/.-]{8,20}$"
     if not re.search(telephoneRegex, value):
         raise ValueError("must have a telephone format")
     return value
@@ -674,7 +674,7 @@ def email_validateFunction(value):
         From :func:`A_validateFunction` or if pattern does not match.
     """
     A_validateFunction(value, 50)
-    emailRegex = r"^[\w\.-]+@[\w-]+\.[\w]{2,4}$"
+    emailRegex = r"^[\w\.+-]+@(?:[\w-]+\.)+\w{2,}$"
     if not re.search(emailRegex, value):
         raise ValueError("must have a e-mail format")
     return value
@@ -874,7 +874,7 @@ def latitude_validateFunction(value):
     """
     F_validateFunction(value, 7, 3)
     latitudeRegex = r"^(?:1[0-7][0-9]|[0-9]?[0-9])\.[0-9]{3}$"
-    if not re.search(latitudeRegex, str(value)):
+    if not re.search(latitudeRegex, f"{float(value):.3f}"):
         raise ValueError("must have a latitude format")
     return value
 
@@ -900,7 +900,7 @@ def longitude_validateFunction(value):
     """
     F_validateFunction(value, 7, 3)
     longitudeRegex = r"^(?:3[0-5][0-9]|2[0-9][0-9]|[01]?[0-9]?[0-9])\.[0-9]{3}$"
-    if not re.search(longitudeRegex, str(value)):
+    if not re.search(longitudeRegex, f"{float(value):.3f}"):
         raise ValueError("must have a longitude format")
     return value
 

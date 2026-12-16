@@ -4,7 +4,7 @@ import { h, clear, icon, modal, toast } from '../core/dom.js';
 import { store, prefs } from '../core/store.js';
 import * as api from '../core/api.js';
 import { loadCatalogue, openWorkspace, deleteWorkspace, go, writable } from '../core/actions.js';
-import { pct, fmt } from '../core/qc.js';
+import { pct, fmt, versionLabel } from '../core/qc.js';
 
 export function mount(root) {
   const ui = { station: 'all', month: 'all', search: '', grouped: true, sort: prefs.get('librarySort', 'recent') };
@@ -93,7 +93,8 @@ export function mount(root) {
           h('td', w.station), h('td', w.month), h('td', icon('file'), ' ', w.filename),
           h('td', h('code.hash', { title: hash }, hash.slice(0, 10)),
             h('button.iconButton.small', { title: 'Copy full hash', 'aria-label': 'Copy full hash', onclick: () => navigator.clipboard?.writeText(hash).then(() => toast('Hash copied')) }, icon('copy'))),
-          h('td', h('span.chip.blue', 'v' + (w.source_version ?? '—'))), h('td', h('span.chip.teal', 'r' + w.revision)),
+          h('td', h('span.chip', { class: w.source_version === 0 ? 'amber' : 'blue' }, versionLabel(w.source_version)),
+            w.parent ? h('small.muted', { title: `Created by Studio from revision r${w.parent.revision}` }, ` from v${w.parent.version}`) : null), h('td', h('span.chip.teal', 'r' + w.revision)),
           h('td', h('div.progressCell', h('span', pct(w.validated, w.days, 0)), h('progress', { max: w.days || 1, value: w.validated }))),
           h('td', w.pending ? h('span.chip.amber', icon('alert'), String(w.pending)) : h('span.chip.green', icon('check'), '0')),
           h('td.actions',
@@ -108,7 +109,7 @@ export function mount(root) {
 
   function confirmDelete(w) {
     const details = h('dl.details', [['Station', `${w.station} – ${w.station_name}`], ['Month', w.month], ['Filename', w.filename],
-      ['Source SHA-256', (w.content_sha256 || w.id).slice(0, 16) + '…'], ['Source version', 'v' + (w.source_version ?? '—')], ['Review revision', 'r' + w.revision]]
+      ['Source SHA-256', (w.content_sha256 || w.id).slice(0, 16) + '…'], ['Source version', versionLabel(w.source_version)], ['Review revision', 'r' + w.revision]]
       .flatMap(([k, v]) => [h('dt', k), h('dd', v)]));
     modal({
       title: 'Delete file and QC workspace?', className: 'danger',

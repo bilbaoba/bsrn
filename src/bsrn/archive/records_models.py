@@ -219,6 +219,17 @@ class LR0008(ArchiveRecordBase):
     remarksOnCalib2: lr_spec("LR0008", "remarksOnCalib2", Optional[str], default=None)
 
 
+class LR0009(ArchiveRecordBase):
+    """One LR0009 line: the instrument measuring a quantity, from a change date on."""
+
+    change: lr_spec("LR0009", "change", bool, default=False)
+    changeDay: lr_spec("LR0009", "changeDay", Optional[int], default=None)
+    changeHour: lr_spec("LR0009", "changeHour", Optional[int], default=None)
+    changeMinute: lr_spec("LR0009", "changeMinute", Optional[int], default=None)
+    radiationQuantityMeasured: lr_spec("LR0009", "radiationQuantityMeasured", int)
+    identification: lr_spec("LR0009", "identification", int)
+    numOfBand: lr_spec("LR0009", "numOfBand", Optional[int], default=None)
+
 
 def _validate_minute_vector(v, field_name: str, lr_code: str, year_month: object):
     if v is None:
@@ -438,6 +449,7 @@ LR0005.get_bsrn_format = _FORMATTERS["LR0005"]
 LR0006.get_bsrn_format = _FORMATTERS["LR0006"]
 LR0007.get_bsrn_format = _FORMATTERS["LR0007"]
 LR0008.get_bsrn_format = _FORMATTERS["LR0008"]
+LR0009.get_bsrn_format = _FORMATTERS["LR0009"]
 LR0100.get_bsrn_format = _FORMATTERS["LR0100"]
 LR0300.get_bsrn_format = _FORMATTERS["LR0300"]
 LR4000.get_bsrn_format = _FORMATTERS["LR4000"]
@@ -452,6 +464,7 @@ __all__ = [
     "LR0006",
     "LR0007",
     "LR0008",
+    "LR0009",
     "LR0100",
     "LR0300",
     "LR4000",

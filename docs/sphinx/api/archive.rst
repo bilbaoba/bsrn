@@ -48,11 +48,23 @@ Logical record classes
    bsrn.archive.LR0006
    bsrn.archive.LR0007
    bsrn.archive.LR0008
+   bsrn.archive.LR0009
    bsrn.archive.LR0100
    bsrn.archive.LR4000
    bsrn.archive.LR4000CONST
 
 Each ``LR*`` model implements ``get_bsrn_format`` for archive text; ``get_azimuth_elevation`` is defined alongside those helpers in :mod:`bsrn.archive.archive_lr_formats`.
+
+Reading and rewriting the header
+--------------------------------
+.. autosummary::
+   :toctree: generated/
+
+   bsrn.archive.header.read_header
+   bsrn.archive.header.validate_record
+   bsrn.archive.header.format_record
+   bsrn.archive.header.rewrite
+   bsrn.archive.header.cross_checks
 
 Metadata and lookup tables
 --------------------------
@@ -73,6 +85,7 @@ Submodules
    :toctree: generated/
 
    bsrn.archive.archive_lr_formats
+   bsrn.archive.header
    bsrn.archive.records_base
    bsrn.archive.records_models
    bsrn.archive.specs

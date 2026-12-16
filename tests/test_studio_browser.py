@@ -2,9 +2,11 @@
 
 Skipped when Playwright or its Chromium build is not installed. They exercise the
 real ES modules against the real API: navigation, automatic review (override,
-restore, mark reviewed, validate day), manual flags (create, edit, delete) and
-the preservation of zoom and selection across modes, with no console error.
+restore, mark reviewed, validate day), manual flags (create, edit, delete), the
+preservation of zoom and selection across modes, metadata editing and the creation
+of a data version, with no console error.
 """
+import contextlib
 import socket
 import threading
 import time
@@ -18,6 +20,7 @@ sync_api = pytest.importorskip('playwright.sync_api')
 
 from bsrn.studio import create_app
 from bsrn.studio.demo import demo
+from bsrn.studio.library import Library
 
 
 @pytest.fixture(scope='module')
@@ -31,12 +34,12 @@ def browser():
         b.close()
 
 
-@pytest.fixture
-def studio(tmp_path):
+@contextlib.contextmanager
+def serve(app):
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
         port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(create_app(demo(tmp_path / 'demo')), host='127.0.0.1', port=port, log_level='warning'))
+    server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='warning'))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     for _ in range(200):
@@ -49,11 +52,22 @@ def studio(tmp_path):
 
 
 @pytest.fixture
-def page(browser, studio):
+def studio(tmp_path):
+    with serve(create_app(demo(tmp_path / 'demo'))) as url:
+        yield url
+
+
+def new_page(browser):
     pg = browser.new_page(viewport={'width': 1600, 'height': 900}, accept_downloads=True)
     pg.errors = []
     pg.on('console', lambda m: m.type == 'error' and pg.errors.append(m.text))
     pg.on('pageerror', lambda e: pg.errors.append(str(e)))
+    return pg
+
+
+@pytest.fixture
+def page(browser, studio):
+    pg = new_page(browser)
     pg.goto(studio + '/#/monthly')
     pg.wait_for_selector('.matrixCard')
     yield pg
@@ -211,3 +225,54 @@ def test_intervals_match_the_flagged_minutes(page):
     # The last minute of the day stays on its own day.
     insp.locator('button:has-text("Whole day")').click()
     assert (start.input_value(), end.input_value()) == ('00:00', '23:59')
+
+
+def test_metadata_editing_and_new_version(browser, tmp_path):
+    pytest.importorskip('bsrn.dataset')
+    from test_studio_metadata import raw_archive, review
+    lib = Library(tmp_path / 'lib')
+    session = lib.get(lib.import_archive('run0226.dat', raw_archive())['id'])
+    with serve(create_app(library=lib)) as url:
+        pg = new_page(browser)
+        pg.goto(url)
+        pg.locator('tr:has-text("2026-02") button:has-text("Open")').click()
+        pg.wait_for_selector('.matrix')
+        pg.evaluate('location.hash = "#/metadata"')
+        pg.locator('.metaItem:has-text("LR0008")').click()
+        pg.locator('.entryTabs button:has-text("82003")').click()
+        model = pg.locator('.metaField:has-text("Model") input').first
+        save = pg.locator('.metaFoot .save')
+        assert model.input_value() == 'CH1'
+        # An invalid value is explained next to its field and cannot be saved.
+        model.fill('Modèle')
+        pg.wait_for_selector('.metaField.error')
+        assert save.is_disabled()
+        # A draft survives a change of view.
+        model.fill('CHP 1')
+        pg.wait_for_function("!document.querySelector('.metaField.error')")
+        pg.evaluate('location.hash = "#/monthly"'); pg.wait_for_selector('.matrix')
+        pg.evaluate('location.hash = "#/metadata"')
+        pg.locator('.metaItem:has-text("LR0008")').click()
+        pg.locator('.entryTabs button:has-text("82003")').click()
+        assert model.input_value() == 'CHP 1'
+        save.click(); settle(pg, 1)
+        event = session.history()[0]
+        assert (event['action'], event['record'], event['fields']['instruments'][2]['model']) == ('METADATA', '0008', 'CHP 1')
+
+        review(session)
+        pg.reload()
+        pg.evaluate('location.hash = "#/finalize"')
+        pg.wait_for_selector('.readiness', timeout=60000)
+        pg.locator('button:has-text("Acknowledge")').click()
+        pg.locator('dialog textarea').fill('Synthetic data')
+        pg.locator('dialog button:has-text("Acknowledge & save")').click()
+        pg.locator('.createVersion:not([disabled])').click(timeout=60000)
+        assert 'LR0008' in pg.locator('.versionDialog').inner_text()
+        assert pg.locator('.versionNumber').input_value() == '1'
+        pg.locator('.modalFoot .primary').click()
+        pg.wait_for_selector('.versionDialog', state='detached', timeout=90000)
+        pg.wait_for_function("document.querySelector('.contextBar').innerText.includes('(v1)')")
+        assert [w['source_version'] for w in lib.catalogue()] == [0, 1]
+        pg.wait_for_selector('.readiness', timeout=60000)
+        assert pg.errors == []
+        pg.close()

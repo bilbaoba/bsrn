@@ -4,6 +4,7 @@ BSRN station-to-archive: logical-record specs, Pydantic models, validators, and 
 - ``specs`` — ``LR_SPECS`` and supporting tables (stations, quantities, surfaces, …).
 - ``records_base`` / ``records_models`` — Pydantic ``LR*`` models; BSRN checks use ``AfterValidator`` and ``field_validator`` (see ``records_models``).
 - ``validation`` — Python callables referenced by each field’s ``validate_func`` string.
+- ``header`` — read, validate, cross-check and rewrite the metadata records LR0001–LR0009 of an archive.
 - ``archive_lr_formats`` — ``get_bsrn_format`` on each LR plus ``get_azimuth_elevation`` for LR0004 horizon lines.
 """
 
@@ -19,6 +20,7 @@ from .records_models import (
     LR0006,
     LR0007,
     LR0008,
+    LR0009,
     LR0100,
     LR0300,
     LR4000,
@@ -51,6 +53,7 @@ __all__ = [
     "LR0006",
     "LR0007",
     "LR0008",
+    "LR0009",
     "LR0100",
     "LR0300",
     "LR4000",

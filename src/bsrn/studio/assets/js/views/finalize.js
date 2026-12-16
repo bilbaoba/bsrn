@@ -1,21 +1,22 @@
 // Finalize & Export — publication readiness and revision-pinned exports.
-import { h, clear, icon, toast, promptText } from '../core/dom.js';
+import { h, clear, icon, modal, toast, promptText } from '../core/dom.js';
 import { store, set } from '../core/store.js';
 import * as api from '../core/api.js';
-import { go, refreshSession, loadDay, operator, writable } from '../core/actions.js';
+import { go, refreshSession, loadDay, operator, writable, createVersion } from '../core/actions.js';
 import { simpleChart } from '../components/timechart.js';
-import { varLabel, pct, fmt, MEANING } from '../core/qc.js';
+import { varLabel, pct, fmt, versionLabel, MEANING } from '../core/qc.js';
 
 const MARK = { pass: 'check', block: 'x', warning: 'alert', na: 'info' };
 const STATE = { pass: 'Passed', block: 'Blocked', warning: 'Warning', na: 'Not applicable' };
 
 export function mount(root) {
-  let check = null, overview = null, checking = false, draftOk = false, generation = 0;
+  let dataset = null, check = null, overview = null, checking = false, draftOk = false, generation = 0;
   const left = h('section.card.checkCard'), middle = h('div.finalMiddle'), right = h('div.finalRight');
   root.append(h('div.finalGrid', left, middle, right));
 
   async function load() {
     const g = ++generation, rev = store.session.revision;
+    dataset = store.session.manifest.dataset_id;
     checking = true; check = null; renderLeft(); renderRight();
     try {
       [overview, check] = await Promise.all([api.get('/api/monthly-overview?revision=' + rev), api.get('/api/final-check?revision=' + rev)]);
@@ -37,7 +38,8 @@ export function mount(root) {
       h('p.muted.small', `Revision r${check.revision} · checks are pinned to this revision.`),
       h('div.readiness', { class: summary[0] }, icon(MARK[summary[0]], 'big'), h('div', h('strong', summary[1]), h('small', summary[2]))),
       h('ul.checkList', check.checks.map(c => h('li', { class: c.status },
-        icon(MARK[c.status], 'mark'), h('div', h('strong', c.name), h('small', c.detail)), h('span.state', STATE[c.status])))),
+        icon(MARK[c.status], 'mark'), h('div', h('strong', c.name), h('small', c.detail),
+          c.code === 'header' && c.status !== 'pass' ? h('button.linkButton', { onclick: () => go('metadata') }, 'Open Metadata', icon('right')) : null), h('span.state', STATE[c.status])))),
       check.acknowledged ? h('p.ackDone', icon('check'), `Acknowledged by ${check.acknowledgement.operator}: ${check.acknowledgement.comment}`) : null,
       !check.blocked && check.warnings && !check.acknowledged && writable()
         ? h('button', { onclick: acknowledge }, icon('note'), `Acknowledge ${check.warnings} warning${check.warnings > 1 ? 's' : ''}…`) : null);
@@ -97,14 +99,21 @@ export function mount(root) {
       return b;
     };
     const name = w?.filename?.replace(/\.gz$/i, '') || 'archive.dat';
+    const raw = w?.source_version === 0;
+    // A version created by Studio is itself the file to submit, until it is edited again.
+    const original = item('file', w?.parent ? `File of version ${w.source_version}` : 'Original archive',
+      `${w?.filename} · ${w?.parent ? `created from v${w.parent.version} r${w.parent.revision}` : 'unchanged source'}`, `/api/archive?format=original&revision=${rev}`);
     const archives = w?.archive ? [
-      ready ? item('library', 'Cleaned BSRN archive (.dat.gz)', `${name}.gz · final · r${rev}`, `/api/archive?format=gz&revision=${rev}`)
+      writable() ? h('button.primary.block.createVersion', { disabled: !ready, title: ready ? '' : 'Available once the final quality check is passed', onclick: versionDialog }, icon('layers'), 'Create version…') : null,
+      w.parent ? original : null,
+      raw ? h('p.muted.small', 'Raw data (v0) are not a BSRN submission: create version 1 to publish them.') : null,
+      ready && !raw ? item('library', 'Cleaned BSRN archive (.dat.gz)', `${name}.gz · final · r${rev}`, `/api/archive?format=gz&revision=${rev}`)
         : item('library', 'Cleaned BSRN archive — draft', `${name}.gz · not publication-ready · r${rev}`, `/api/archive?format=gz&revision=${rev}&draft=true`, { draft: true }),
-      ready ? item('file', 'Cleaned BSRN archive (.dat)', `${name} · uncompressed`, `/api/archive?format=dat&revision=${rev}`)
+      ready && !raw ? item('file', 'Cleaned BSRN archive (.dat)', `${name} · uncompressed`, `/api/archive?format=dat&revision=${rev}`)
         : item('file', 'Cleaned BSRN archive (.dat) — draft', `${name} · uncompressed`, `/api/archive?format=dat&revision=${rev}&draft=true`, { draft: true }),
-      item('file', 'Original archive', `${w.filename} · unchanged source`, `/api/archive?format=original&revision=${rev}`),
+      w.parent ? null : original,
     ] : [h('p.muted.small', 'No original BSRN archive attached to this workspace: archive export unavailable.')];
-    const draftNeeded = !ready || !complete;
+    const draftNeeded = !ready || !complete || raw;
     clear(right,
       h('section.card',
         h('div.cardHead', h('h2', icon('upload'), 'Export & publication'), h('span.muted', `revision r${rev}`)),
@@ -116,8 +125,59 @@ export function mount(root) {
         item('history', 'Review journal (JSON)', 'Complete append-only history', '/api/history.json'),
         draftNeeded ? h('label.check.draftConfirm', h('input', { type: 'checkbox', checked: draftOk, onchange: e => { draftOk = e.target.checked; renderRight(); } }),
           'I understand that drafts are not publication-ready.') : null,
-        h('p.muted.small', 'Rejected measurements are written with BSRN missing codes; metadata and unrelated logical records are preserved. No certification by BSRN is implied.')),
+        h('p.muted.small', 'Rejected measurements are written with BSRN missing codes and the edited metadata records are replaced; everything else is preserved. No certification by BSRN is implied.')),
       batchCard());
+  }
+
+  async function versionDialog() {
+    const s = store.session, all = store.catalogue.workspaces, w = all.find(x => x.id === store.workspaceId);
+    const current = w.source_version;
+    const taken = all.filter(x => x.station === w.station && x.month === w.month).map(x => x.source_version);
+    const next = Math.max(...taken) + 1;
+    let records;
+    try { records = (await api.get('/api/metadata?revision=' + s.revision)).records.filter(r => r.edited); } catch (e) { return toast(e.message, 'error'); }
+    const removed = overview.components.reduce((n, c) => n + c.present - c.retained, 0);
+    const kept = overview.components.reduce((n, c) => n + c.manual_accepted + c.suspect, 0);
+    const number = h('input.versionNumber', { type: 'number', min: String(current + 1), max: '99', value: String(next), 'aria-label': 'Version number', oninput: draw });
+    const choice = (value, checked, ...label) => h('label.check', h('input', { type: 'radio', name: 'submitted', value, checked, onchange: draw }), label);
+    const submitted = choice('yes', true, 'It was already submitted to the BSRN archive: a correction needs a higher version');
+    const unsent = choice('no', false, `It was never submitted: keep version ${current}`);
+    const keeps = () => current > 0 && unsent.querySelector('input').checked;
+    const problem = h('p.errorText.small'), progress = h('p.muted.small');
+    function draw() {
+      const n = Number(number.value), ok = keeps() || Number.isInteger(n) && n > current && n <= 99 && !taken.includes(n);
+      number.disabled = keeps();
+      problem.textContent = ok ? '' : taken.includes(n) ? `Version ${n} of this month is already in the library.` : `Choose a version between ${current + 1} and 99.`;
+      const b = m?.el.querySelector('.modalFoot .primary');
+      if (b) { b.disabled = !ok; b.lastChild.textContent = keeps() ? `Download version ${current}` : `Create version ${number.value}`; }
+    }
+    const m = modal({
+      title: `New version of ${w.station} ${w.month}`, subtitle: `From ${versionLabel(current)}, review r${s.revision}`,
+      body: h('div.versionDialog',
+        current > 0 ? h('fieldset', h('legend', `Version ${current} of this file`), submitted, unsent) : null,
+        h('label.field.inline', h('span', 'New version'), number), problem,
+        h('h3.sub', 'What changes'),
+        h('ul', h('li', records.length ? `Metadata: ${records.map(r => `LR${r.code} (${r.title.toLowerCase()})`).join(', ')}` : 'Metadata: no change'),
+          h('li', `Data: ${fmt(removed)} rejected values written as missing`),
+          h('li', `Review: ${fmt(kept)} overridden or suspect values and the validated days are carried over`)),
+        h('p.muted.small', 'The new version is added to the library with its own journal. This file and its review are kept. Notes stay in this review.'), progress),
+      actions: [{ label: 'Cancel' }, { label: `Create version ${next}`, kind: 'primary', onclick: async close => {
+        const button = m.el.querySelector('.modalFoot .primary');
+        button.disabled = true;
+        try {
+          if (keeps()) {
+            toast('Downloaded ' + await api.download(`/api/archive?format=gz&revision=${s.revision}`), 'success');
+            return close(true);
+          }
+          progress.textContent = 'Writing the archive, checking it and running automatic QC…';
+          const r = await createVersion(Number(number.value));
+          close(true);
+          const open = r.carried?.to_review.length;
+          toast(`Version ${number.value} created and opened` + (open ? ` · ${open} day${open > 1 ? 's' : ''} with new anomalies to review` : ''), 'success');
+        } catch (e) { progress.textContent = ''; toast(e.message, 'error'); button.disabled = false; }
+      } }],
+    });
+    draw();
   }
 
   function batchCard() {
@@ -142,5 +202,5 @@ export function mount(root) {
   }
 
   load();
-  return { update: changed => { if (changed.has('session') && store.session && check && check.revision !== store.session.revision) load(); } };
+  return { update: changed => { if (changed.has('session') && store.session && (changed.has('workspaceId') || check?.revision !== store.session.revision || dataset !== store.session.manifest.dataset_id)) load(); } };
 }

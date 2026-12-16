@@ -26,7 +26,8 @@ def create_app(session=None, *, library=None, profiles=None):
     from .quality import monthly_overview, component_stats, final_check
     from .reports import report_data, html_report, pdf_report
     from starlette.concurrency import run_in_threadpool
-    from . import __version__
+    from . import __version__, metadata
+    from bsrn.archive.header import RAW_VERSION, field_specs
     app = FastAPI(title='BSRN Quality Studio', version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     assets = Path(__file__).parent / 'assets'
     token = secrets.token_urlsafe(32)
@@ -143,6 +144,55 @@ def create_app(session=None, *, library=None, profiles=None):
         s=workspace(request); s.history(revision)
         return solar(s,revision,day,scope,variable,layer)
 
+    def header_source(request, s):
+        source=archive_source(request,s)
+        if source is None: raise ValueError('No original BSRN archive attached to this workspace: metadata cannot be edited')
+        return source
+
+    @app.get('/api/metadata/specs')
+    def metadata_specs(): return field_specs()
+
+    @app.get('/api/metadata')
+    def metadata_state(request: Request, revision: int):
+        s=workspace(request)
+        return metadata.describe(s,header_source(request,s),s.history(revision))
+
+    @app.get('/api/metadata/from')
+    def metadata_from(request: Request, source: str, record: str):
+        """Current content of a record in another month of the same station."""
+        s=workspace(request); lib=request.state.library
+        if lib is None: raise ValueError('Library required')
+        other=lib.get(source)
+        if other.manifest['station']!=s.manifest['station']: raise ValueError('Choose a file of the same station')
+        rows=metadata.describe(other,lambda: lib.source(source),other.history())['records']
+        fields=next((r['fields'] for r in rows if r['code']==record),None)
+        if fields is None: raise ValueError(f'LR{record} is absent or unreadable in this file')
+        return dict(record=record,fields=fields)
+
+    def metadata_body(body, keys):
+        if not isinstance(body,dict) or set(body)!=keys: raise ValueError('Invalid metadata payload')
+        return body
+
+    @app.post('/api/metadata/preview')
+    async def metadata_preview(request: Request):
+        s=workspace(request); body=metadata_body(await request.json(),{'record','fields'})
+        return await run_in_threadpool(metadata.preview,s,header_source(request,s),s.history(),body['record'],body['fields'])
+
+    @app.post('/api/metadata')
+    async def metadata_save(request: Request):
+        s=workspace(request,write=True); lib=request.state.library
+        body=metadata_body(await request.json(),{'record','fields','comment','operator','expected_revision'})
+        return await run_in_threadpool(lambda: metadata.save(s,header_source(request,s),body['record'],body['fields'],comment=body['comment'],
+            operator=(lib.operator if lib and lib.operator else body['operator']),expected_revision=body['expected_revision']))
+
+    @app.post('/api/versions/create')
+    async def create_version(request: Request):
+        lib=request.state.library
+        if lib is None: raise ValueError('Library required')
+        body=metadata_body(await request.json(),{'version','operator','expected_revision'})
+        return await run_in_threadpool(lambda: lib.create_version(request.query_params.get('workspace'),body['version'],
+            expected_revision=body['expected_revision'],operator=lib.operator or body['operator']))
+
     @app.post('/api/batch/reports')
     async def batch_reports(request: Request):
         import io, zipfile
@@ -246,6 +296,7 @@ def create_app(session=None, *, library=None, profiles=None):
             name=meta['filename']; result=payload
         else:
             if not draft:
+                if meta.get('source_version')==RAW_VERSION: raise ValueError('Raw data (v0) cannot be published: create version 1 from Finalize & Export')
                 check,raw=final_check(s,events,archive_source(request,s))
                 if not check['archive_ready']:
                     raise ValueError('Final export blocked: run Final quality check, resolve blockers and acknowledge scientific warnings, or explicitly export a draft')

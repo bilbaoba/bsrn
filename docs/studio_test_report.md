@@ -1,4 +1,16 @@
-# Studio 1.1.0 — test report
+# Studio 1.2.0 — test report
+
+## 1.2.0 (2026-12-16)
+
+Environment: Linux, Python 3.14, pytest, headless Chromium driven by Playwright.
+
+- `pytest tests`: **101 passed**, browser tests included.
+- `test_studio_header.py` (11 tests): exact round trip of a hand-written header, rewriting limited to the requested records, optional records, invalid values, unreadable records, each consistency check, corrected validators.
+- `test_studio_metadata.py` (4 tests): edit, undo and export; refused changes; copy between months and permissions; complete path from v0 to v1 with the real import, QC and writer.
+- `test_studio_browser.py`: one new test edits a record, creates version 1 and opens it.
+- **Real files:** the metadata records of 16 archives (QIQ 2024, 12 months; RUN, 4 months) are read, validated and written back byte for byte. The path from v0 to v1 was run on one RUN month relabelled v0.
+- **Not run:** Windows, macOS, Python 3.9. No created version was submitted to the BSRN archive or checked with its tools.
+
 
 ## 1.1.0 (2026-12-15)
 

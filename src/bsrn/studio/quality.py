@@ -103,6 +103,7 @@ def final_check(session, events, source=None):
     Legacy workspaces have no archive and cannot be certified as station-to-archive.
     """
     from . import archives
+    from .metadata import findings as metadata_findings
     checks = []
     def add(code, name, status, detail):
         checks.append(dict(code=code, name=name, status=status, detail=str(detail)))
@@ -131,6 +132,12 @@ def final_check(session, events, source=None):
             add('station_registry','Station directory cross-check','warning','Station number not independently verified in upstream registry.')
     else:
         add('metadata','Station metadata and archive structure','na','Source unavailable')
+    if source_info:
+        try:
+            problems = metadata_findings(session, source, events)
+            add('header','Metadata records (LR0001–LR0009)','warning' if problems else 'pass',' '.join(problems) or 'Consistent.')
+        except ValueError as exc:
+            add('header','Metadata records (LR0001–LR0009)','block',exc)
     expected = pd.date_range(session.manifest['start'], session.manifest['end'], freq='min', inclusive='left')
     add('grid','Complete monthly UTC grid','pass' if expected.equals(session._raw.index) else 'block',f'{len(session._raw)} minute rows')
     effective = session._effective(events, include_review=False)
@@ -167,5 +174,6 @@ def final_check(session, events, source=None):
     return dict(revision=len(events), checks=checks, blocked=blocked, warnings=len(warnings),
                 acknowledged=acknowledged, acknowledgement=last if acknowledged else None,
                 check_digest=check_digest, archive_available=bool(attached),
+                source_version=source_info.get('source_version') if source_info else None,
                 ready=not blocked and (not warnings or acknowledged),
                 archive_ready=archive is not None and not blocked and (not warnings or acknowledged)), archive

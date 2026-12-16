@@ -7,10 +7,10 @@ import re
 from pathlib import Path
 import numpy as np
 from tempfile import TemporaryDirectory
+from bsrn.archive.header import blocks, rewrite
 
 MAX_BYTES = 64 * 1024 * 1024
 NAME = re.compile(r'([a-z]{3})(0[1-9]|1[0-2])(\d{2})\.dat(\.gz)?', re.I)
-MARKER = re.compile(rb'(?m)^\*[CU](\d{4})[ \t]*\r?$')
 
 
 def identity(name):
@@ -41,11 +41,6 @@ def unpack(name, payload):
     except UnicodeDecodeError as exc:
         raise ValueError('BSRN archive must contain ASCII text') from exc
     return raw
-
-
-def blocks(raw):
-    matches = list(MARKER.finditer(raw))
-    return [(m.group(1).decode(), m.start(), m.end(), matches[i+1].start() if i+1<len(matches) else len(raw)) for i,m in enumerate(matches)]
 
 
 def validate_structure(name, raw):
@@ -107,7 +102,7 @@ def read_dataset(name, raw):
 
 
 def clean_archive(session, name, payload, revision, *, compressed=True):
-    """Use upstream LR models/formatters, replace reviewed records only, preserve other blocks."""
+    """Use upstream LR models/formatters, replace reviewed and edited records only, preserve other blocks."""
     from bsrn.archive import LR0300
     raw=unpack(name,payload)
     from bsrn.review.adapters import lr0100
@@ -154,6 +149,7 @@ def clean_archive(session, name, payload, revision, *, compressed=True):
         # Preserve any trailing blank lines, not merely the last newline.
         body+=tail[len(tail.rstrip(b'\r\n')):]
         out=out[:marker_end]+newline+body+out[end:]
+    out=rewrite(out,session.header_edits(session.history(revision)))
     validate_structure(name,out)
     # Re-parse the exported archive, checking all supported LRs before download.
     read_dataset(name,out)

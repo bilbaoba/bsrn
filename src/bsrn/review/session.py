@@ -348,6 +348,20 @@ class ReviewSession:
             db.execute('INSERT INTO events VALUES (?,?)', (e['revision'], json.dumps(e, allow_nan=False)))
         return e
 
+    def _plan_changes(self, events, plan):
+        """Cells changed by a transfer plan; raises when the target is not eligible."""
+        state,manual=self._projection(events); changes={}
+        for action,variables in plan.items():
+            if action not in ('ACCEPT','REJECT','SUSPECT'): raise ValueError('Invalid transfer action')
+            for v,runs in variables.items():
+                if v not in self.variables: raise ValueError('Invalid transfer variable')
+                for a,b in runs:
+                    if not 0<=a<b<=len(state) or self._missing[v].iloc[a:b].any() or manual[v].iloc[a:b].ne('').any():
+                        raise Conflict('Target selection no longer eligible')
+                    if action=='SUSPECT' and state[v].iloc[a:b].eq('INVALID').any(): raise Conflict('Target contains rejected cells')
+                    changes.setdefault(v,[]).append([a,b])
+        return changes
+
     def transfer(self, plan, *, operator, expected_revision, evidence):
         """Append a verified migration as one reversible transaction (internal service)."""
         if not isinstance(operator,str) or not operator.strip() or len(operator)>100:
@@ -356,20 +370,57 @@ class ReviewSession:
             db.execute('BEGIN IMMEDIATE')
             events=self._read(db); rev=len(events)
             if rev!=expected_revision: raise Conflict('Target revision changed; preview again')
-            state,manual=self._projection(events); changes={}
-            for action,variables in plan.items():
-                if action not in ('ACCEPT','REJECT','SUSPECT'): raise ValueError('Invalid transfer action')
-                for v,runs in variables.items():
-                    if v not in self.variables: raise ValueError('Invalid transfer variable')
-                    for a,b in runs:
-                        if not 0<=a<b<=len(state) or self._missing[v].iloc[a:b].any() or manual[v].iloc[a:b].ne('').any():
-                            raise Conflict('Target selection no longer eligible')
-                        if action=='SUSPECT' and state[v].iloc[a:b].eq('INVALID').any(): raise Conflict('Target contains rejected cells')
-                        changes.setdefault(v,[]).append([a,b])
+            changes=self._plan_changes(events,plan)
             if not changes: raise NoChange('No compatible decisions')
             e=dict(revision=rev+1,action='TRANSFER',operator=operator.strip(),reason='VERSION_TRANSFER',comment=f"Compatible effective manual decisions from {evidence['source_id']} at r{evidence['source_revision']}; event dispositions and day approvals not copied.",created_at=datetime.now(timezone.utc).isoformat(),selection=dict(start=self.manifest['start'],end=self.manifest['end'],variables=sorted(changes)),changes=changes,transfers=plan,provenance=evidence,affected_cells=sum(b-a for runs in changes.values() for a,b in runs))
             db.execute('INSERT INTO events VALUES (?,?)',(rev+1,json.dumps(e,allow_nan=False)))
         return e
+
+    def edit_header(self, record, fields, *, operator,
+                    expected_revision, comment=''):
+        """Append the new content of one metadata record (internal service: the caller
+        validates it against the archive format). ``fields=None`` removes the record."""
+        if not isinstance(operator, str) or not operator.strip() or len(operator) > 100:
+            raise ValueError('Operator required')
+        if not isinstance(comment, str) or len(comment) > 4000:
+            raise ValueError('Invalid comment')
+        with self._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            rev = len(self._read(db))
+            if expected_revision != rev:
+                raise Conflict(f'Expected revision {expected_revision}; current revision {rev}')
+            e = dict(revision=rev+1, action='METADATA', record=record, fields=fields, operator=operator.strip(),
+                     reason='', comment=comment.strip(), created_at=datetime.now(timezone.utc).isoformat())
+            db.execute('INSERT INTO events VALUES (?,?)', (rev+1, json.dumps(e, allow_nan=False)))
+        return e
+
+    def header_edits(self, events=None):
+        """Metadata records changed by the journal: record number to fields, or None if removed."""
+        events = self.history() if events is None else events
+        active = self._active(events)
+        return {e['record']: e['fields'] for e in events if e['action'] == 'METADATA' and active.get(e['revision'])}
+
+    def inherit(self, plan, *, event_ids, days, operator, evidence, comment):
+        """Start the journal of a new version from the review of its parent (internal
+        service), as ordinary reversible entries. The journal must be empty."""
+        with self._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if self._read(db):
+                raise Conflict('The new version already has a review')
+            entries = []
+            if plan:
+                changes = self._plan_changes([], plan)
+                entries.append(dict(action='TRANSFER', reason='NEW_VERSION', changes=changes, transfers=plan, provenance=evidence,
+                                    selection=dict(start=self.manifest['start'], end=self.manifest['end'], variables=sorted(changes)),
+                                    affected_cells=sum(b-a for runs in changes.values() for a, b in runs)))
+            entries += [dict(action='REVIEW_EVENTS', event_ids=event_ids[i:i+500], review_origin='automatic')
+                        for i in range(0, len(event_ids), 500)]
+            entries += [dict(action='VALIDATE_DAY', day=d) for d in days]
+            now = datetime.now(timezone.utc).isoformat()
+            entries = [dict(dict(reason='', comment=comment, operator=operator, created_at=now, revision=i+1), **e)
+                       for i, e in enumerate(entries)]
+            db.executemany('INSERT INTO events VALUES (?,?)', [(e['revision'], json.dumps(e, allow_nan=False)) for e in entries])
+        return entries
 
     def _projection(self, events, inactive=()):
         """(state, manual) at the end of ``events``; read-only cached frames."""

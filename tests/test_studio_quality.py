@@ -89,6 +89,7 @@ def test_archive_check_structure_gate(tmp_path,monkeypatch):
     monkeypatch.setattr(archives,'read_dataset',lambda *a:(None,{'station_number_verified':True}))
     monkeypatch.setattr(archives,'clean_archive',lambda *a,**k:b'validated archive')
     monkeypatch.setattr('bsrn.studio.quality.post_qc',lambda *a:({},'No retained failures.'))
+    monkeypatch.setattr('bsrn.studio.metadata.findings',lambda *a:[])
     source=lambda:({'filename':'run0226.dat'},b'synthetic input')
     check,raw=final_check(s,[],source); assert check['archive_ready'] and raw==b'validated archive'
     def broken(*a,**k): raise ValueError('formatter mismatch')
