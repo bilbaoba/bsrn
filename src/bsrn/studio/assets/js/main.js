@@ -1,6 +1,6 @@
 // Application shell: navigation rail, compact page header with the active
 // context, hash routing and view lifecycle. One view, one purpose.
-import { $, h, clear, icon, modal, toast, isTyping, promptText } from './core/dom.js';
+import { $, h, clear, icon, modal, toast, copyButton, isTyping, promptText } from './core/dom.js';
 import { store, set, subscribe, prefs } from './core/store.js';
 import { loadCatalogue, openWorkspace, loadDay, go, operator } from './core/actions.js';
 import { pct, versionLabel } from './core/qc.js';
@@ -37,6 +37,24 @@ function renderRail() {
   rail.append(h('div.railArt'));
 }
 
+const QC_MODES = { upstream: 'Computed at import by bsrn', provided: 'Flags supplied with the data', demo: 'Synthetic demo', none: 'No automatic QC' };
+
+/** The ⓘ button and the panel it opens: origin of the displayed file, for traceability. */
+function fileInfo(file, active, m) {
+  const hash = value => [h('code.hash', value.slice(0, 16) + '…'), copyButton(value, 'Copy the full SHA-256')];
+  const rows = [['Source version', active?.archive && versionLabel(active.source_version)], ['Automatic QC', QC_MODES[m.qc_mode] || m.qc_mode],
+    ['bsrn version', m.bsrn_version], ['Resolution', '1 minute · UTC'],
+    ['Source SHA-256', active?.content_sha256 && hash(active.content_sha256)], ['Snapshot SHA-256', hash(m.snapshot_sha256)]];
+  const button = h('button.iconButton.small.infoDot', { popovertarget: 'fileInfo', title: 'File details', 'aria-label': 'File details' }, icon('info'));
+  const panel = h('div.infoPanel', { id: 'fileInfo', popover: 'auto', onbeforetoggle: e => {
+    panel.classList.toggle('open', e.newState === 'open');
+    const at = button.getBoundingClientRect();
+    panel.style.left = Math.max(8, Math.min(at.left, innerWidth - 400)) + 'px';
+    panel.style.top = at.bottom + 6 + 'px';
+  } }, h('h3', file), h('dl.details', rows.filter(([, value]) => value).flatMap(([k, value]) => [h('dt', k), h('dd', value)])));
+  return [button, panel];
+}
+
 function contextBar() {
   const c = store.catalogue, s = store.session;
   if (!s) return null;
@@ -61,11 +79,9 @@ function contextBar() {
     bar.append(h('span.ctx', icon('pin'), h('strong', m.station), ' · ', m.start.slice(0, 7)));
   }
   const file = active?.filename || (m.qc_mode === 'demo' ? 'Synthetic demo' : 'Standalone workspace');
-  const info = [`QC mode: ${m.qc_mode}`, `bsrn ${m.bsrn_version}`, `Snapshot SHA-256 ${m.snapshot_sha256.slice(0, 16)}…`,
-    active?.content_sha256 ? `Source SHA-256 ${active.content_sha256.slice(0, 16)}…` : null, 'Resolution: 1 min · UTC'].filter(Boolean).join('\n');
   bar.append(h('span.ctx', icon('file'), h('span.ctxLabel', 'Source file'),
     h('span.chip.teal', file + (active?.archive ? ` (${versionLabel(active.source_version)})` : '')),
-    h('span.infoDot', { title: info, tabindex: 0, 'aria-label': info }, icon('info'))));
+    ...fileInfo(file, active, m)));
   bar.append(h('span.ctx', icon('layers'), h('span.ctxLabel.keep', 'Revision'), h('strong', 'r' + s.revision)));
   const validated = s.days.filter(d => d.validated).length;
   bar.append(h('span.ctx.progressCtx', { title: `${validated} of ${s.days.length} days validated` },
@@ -118,7 +134,7 @@ function helpDialog() {
     title: 'Studio help', subtitle: 'One-minute BSRN quality review · keyboard shortcuts and conventions', className: 'wide',
     body: h('div.help',
       h('section', h('h3', 'Workflow'), h('ol',
-        h('li', h('strong', 'Station Library'), ' — import monthly station-to-archive files (.dat / .dat.gz); identical content reopens its saved review.'),
+        h('li', h('strong', 'Station Library'), ' — import monthly station-to-archive files (.dat / .dat.gz) or whole folders; identical content reopens its saved review.'),
         h('li', h('strong', 'Monthly Overview'), ' — availability, aggregated test results, flag distribution and the days that need attention.'),
         h('li', h('strong', 'Daily QC'), ' — automatic results stand by default. Review each anomaly (one click), override a test only when the data are valid, and declare manual flags from expertise.'),
         h('li', h('strong', 'Metadata'), ' — contacts, station, instruments and other header records, checked against each other.'),
@@ -138,7 +154,7 @@ function helpDialog() {
 function renderChrome() {
   clear($('#helpButton'), icon('help'));
   clear($('#operatorChip'), icon('user'), h('span', operator()), store.catalogue?.role === 'executive' ? h('small', ' · read-only') : null);
-  $('#versionPill').textContent = 'v' + (store.session?.version || prefs.get('version', '1.2.0'));
+  $('#versionPill').textContent = 'v' + (store.session?.version || prefs.get('version', '1.3.0'));
 }
 
 subscribe(changed => {
@@ -148,7 +164,7 @@ subscribe(changed => {
 });
 
 document.addEventListener('keydown', e => {
-  if (document.querySelector('dialog[open]') || isTyping(e.target)) return;
+  if (document.querySelector('dialog[open], .infoPanel.open') || isTyping(e.target)) return;
   if (e.key === '?') { e.preventDefault(); helpDialog(); return; }
   current?.instance?.keydown?.(e);
 });

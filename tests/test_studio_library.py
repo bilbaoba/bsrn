@@ -166,3 +166,45 @@ def test_remove_workspace_recovery_and_permissions(tmp_path, monkeypatch):
         viewer=TestClient(create_app(library=Library(lib.root,role=role,station=station)))
         token=viewer.get('/api/library').json()['token']
         assert viewer.delete(url+'1',headers={'x-studio-token':token}).status_code==403
+
+
+def test_remove_a_whole_station(tmp_path, monkeypatch):
+    fake_import(monkeypatch)
+    lib=Library(tmp_path/'lib'); cab=lib.import_archive('cab0226.dat',archive_bytes(12))['id']
+    keys=[lib.import_archive(f'run{m:02d}{y%100}.dat',archive_bytes(month=m,year=y))['id'] for m,y in [(12,2025),(1,2026)]]
+    c=TestClient(create_app(library=lib)); h={'x-studio-token':c.get('/api/library').json()['token']}
+    url='/api/library/delete-station'; shown={k:0 for k in keys}; body=dict(station='RUN',workspaces=shown)
+    def active(): return {w['id'] for w in lib.catalogue()}
+    assert c.post(url,json=body).status_code==403
+    # The operator must have seen every file, at its current revision.
+    for seen in ({keys[0]:0},{**shown,cab:0},{**shown,keys[0]:1}):
+        assert c.post(url,headers=h,json=dict(body,workspaces=seen)).status_code==409
+    for wrong in ({'station':'RUN'},dict(body,station='../'),dict(body,station='PAY')):
+        assert c.post(url,headers=h,json=wrong).status_code==400
+    for role, station in [('executive',None),('operator','CAB')]:
+        viewer=TestClient(create_app(library=Library(lib.root,role=role,station=station)))
+        token=viewer.get('/api/library').json()['token']
+        assert viewer.post(url,headers={'x-studio-token':token},json=body).status_code==403
+    assert active()=={cab,*keys} and not (lib.root/'.trash').exists()
+    r=c.post(url,headers=h,json=body); assert r.status_code==200 and r.json()['deleted']==2
+    assert active()=={cab}
+    tombs=list((lib.root/'.trash').iterdir())
+    assert {t.name[:64] for t in tombs}==set(keys) and {t.name for t in tombs}==set(r.json()['recovery'])
+    tombs[0].rename(lib.root/tombs[0].name[:64])  # documented recovery
+    assert lib.get(tombs[0].name[:64]).manifest['station']=='RUN'
+
+
+def test_remove_station_interrupted(tmp_path, monkeypatch):
+    """A folder in use stops the removal; the files not removed stay usable."""
+    fake_import(monkeypatch)
+    lib=Library(tmp_path/'lib'); [lib.import_archive(f'run0{m}26.dat',archive_bytes(month=m)) for m in (1,2)]
+    from bsrn.studio import library as module
+    move=module.move_folder; calls=[]
+    def locked(source,target):
+        calls.append(source)
+        if len(calls)==2: raise PermissionError('in use')
+        move(source,target)
+    monkeypatch.setattr(module,'move_folder',locked)
+    with pytest.raises(ValueError,match='1 of 2 files removed'): lib.delete_station('RUN',expected={w['id']:0 for w in lib.catalogue()})
+    left=lib.catalogue(); assert len(left)==1 and lib.get(left[0]['id']).history()==[]
+    assert lib.delete_station('RUN',expected={left[0]['id']:0})['deleted']==1 and lib.catalogue()==[]

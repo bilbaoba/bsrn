@@ -95,6 +95,19 @@ def test_every_view_renders(page):
         page.wait_for_selector(selector)
 
 
+def test_file_details_open_on_click(page):
+    button, panel = page.get_by_label('File details'), page.locator('.infoPanel')
+    assert panel.is_hidden()
+    button.click()
+    assert 'Synthetic demo' in panel.inner_text() and 'Snapshot SHA-256' in panel.inner_text()
+    at, below = button.bounding_box(), panel.bounding_box()
+    assert below['y'] >= at['y'] + at['height'] and below['x'] + below['width'] <= 1600
+    page.keyboard.press('Escape')
+    assert panel.is_hidden()
+    button.click(); page.locator('.pageTitle h1').click()
+    assert panel.is_hidden()
+
+
 def test_automatic_review_by_exception(page):
     page.locator('button:has-text("Continue with")').click()
     insp = page.locator('.inspectorBody')
@@ -276,3 +289,210 @@ def test_metadata_editing_and_new_version(browser, tmp_path):
         pg.wait_for_selector('.readiness', timeout=60000)
         assert pg.errors == []
         pg.close()
+
+
+@pytest.fixture
+def importing(browser, tmp_path, monkeypatch):
+    """Page of an empty library, import dialog open. Each import waits for `gate`."""
+    from test_studio_library import archive_bytes, fake_import
+    fake_import(monkeypatch)
+    lib = Library(tmp_path / 'lib')
+    lib.gate = threading.Event()
+    lib.received = []
+    original = lib.import_archive
+
+    def slow(name, payload):
+        lib.received.append(name)
+        assert lib.gate.wait(30)
+        return original(name, payload)
+
+    monkeypatch.setattr(lib, 'import_archive', slow)
+    source = tmp_path / 'station data'
+    (source / '2025').mkdir(parents=True)
+    (source / '2026').mkdir()
+    (source / '2025' / 'run1225.dat').write_bytes(archive_bytes(month=12, year=2025))
+    (source / '2026' / 'run0126.dat').write_bytes(archive_bytes(month=1))
+    (source / '2026' / 'run0226.dat').write_bytes(archive_bytes(month=1))  # LR0001 says January
+    (source / '2026' / 'run0326.dat').write_bytes(archive_bytes(month=3))
+    (source / '2026' / 'notes.txt').write_text('not an archive', encoding='utf-8')
+    with serve(create_app(library=lib)) as url:
+        pg = new_page(browser)
+        pg.goto(url)
+        pg.locator('button:has-text("Import files")').click()
+        yield pg, lib, source
+        lib.gate.set()
+        pg.close()
+
+
+def test_import_a_folder_with_progress(importing):
+    pg, lib, source = importing
+    pg.locator('input[aria-label=Folder]').set_input_files(source)
+    dialog = pg.locator('dialog[open]')
+    # Chronological order, subfolders included; other files are reported, not sent.
+    dialog.locator('.fileList li').first.wait_for()
+    names = dialog.locator('.fileName').all_inner_texts()
+    assert names == ['run1225.dat', 'run0126.dat', 'run0226.dat', 'run0326.dat']
+    assert '1 other file ignored' in dialog.inner_text()
+    dialog.locator('button:has-text("Validate & import")').click()
+    progress = dialog.locator('.importProgress')
+    progress.locator('text=Importing file 1 of 4').wait_for()
+    assert 'run1225.dat' in progress.inner_text()
+    bar = progress.locator('progress')
+    assert bar.evaluate('x => [x.value, x.max]') == [0, 4]
+    lib.gate.set()
+    dialog.locator('.importResult').first.wait_for(timeout=60000)
+    # One invalid file does not prevent the next ones; it is listed first.
+    assert '3 imported · 1 rejected' in dialog.inner_text()
+    assert 'run0226.dat · rejected' in dialog.locator('.importResult').first.inner_text()
+    assert [w['month'] for w in lib.catalogue()] == ['2025-12', '2026-01', '2026-03']
+    assert progress.is_hidden() and pg.errors == []
+
+
+def test_unselect_files_before_importing(importing):
+    pg, lib, source = importing
+    (source / 'copy').mkdir()
+    (source / 'copy' / 'run0326.dat').write_bytes((source / '2026' / 'run0326.dat').read_bytes())
+    pg.locator('input[aria-label=Folder]').set_input_files(source)
+    dialog = pg.locator('dialog[open]')
+    station, y2025, y2026 = (dialog.get_by_label(f'Import {x}', exact=True) for x in ('RUN', 'RUN 2025', 'RUN 2026'))
+    assert dialog.locator('.pickYear').count() == 2 and dialog.locator('.samePath').count() == 2
+    submit = dialog.locator('button.primary')
+    assert 'import 5 files' in submit.inner_text()
+    # A group box applies to all its files, without folding the group.
+    station.click()
+    assert submit.is_disabled() and not y2026.is_checked()
+    y2026.click()
+    assert station.evaluate('x => x.indeterminate') and 'import 4 files' in submit.inner_text()
+    assert dialog.locator('.pickYear[open]').count() == 2
+    for path in ('copy/run0326.dat', '2026/run0226.dat'):
+        dialog.get_by_label(f'Import station data/{path}').click()
+    assert '2 of 5 files selected' in dialog.locator('.selectionHead').inner_text()
+    assert not y2025.is_checked() and y2026.evaluate('x => x.indeterminate')
+    # The same folder chosen again does not bring the unselected files back.
+    pg.locator('input[aria-label=Folder]').set_input_files(source)
+    assert 'import 2 files' in submit.inner_text()
+    lib.gate.set(); submit.click()
+    dialog.locator('text=2 imported').wait_for(timeout=60000)
+    assert 'not processed' not in dialog.inner_text() and dialog.locator('.fileList li').count() == 0
+    assert lib.received == ['run0126.dat', 'run0326.dat'] and pg.errors == []
+
+
+def test_import_shows_the_remaining_time(importing):
+    pg, lib, source = importing
+    words = pg.evaluate("""async () => {
+        const { remainingTime: t } = await import('/assets/js/views/importdialog.js');
+        return [t([4000], 9), t([4000, 4000], 1), t([4000, 4000], 12), t([4000, 4000], 14), t([4000, 4000], 45), t([4000, 4000], 975),
+                t([...Array(50).fill(50), ...Array(8).fill(4000)], 45), t([4000, 4000], 0)];
+    }""")
+    assert words == ['', 'about 5 s left', 'about 50 s left', 'about 1 min left', 'about 3 min left', 'about 1 h 05 min left', 'about 3 min left', '']
+    # Files go through one by one: the estimate appears after the second one.
+    files = threading.Semaphore(0)
+
+    class Gate:
+        def wait(self, timeout): return files.acquire(timeout=timeout)
+        def set(self): files.release(10)
+
+    lib.gate = Gate()
+    pg.locator('input[aria-label=Folder]').set_input_files(source)
+    pg.locator('dialog[open] button:has-text("Validate & import")').click()
+    head = pg.locator('.importProgress > div')
+    files.release()
+    head.locator('text=Importing file 2 of 4').wait_for()
+    assert 'left' not in head.inner_text()
+    files.release()
+    head.locator('text=Importing file 3 of 4').wait_for()
+    assert ' · about ' in head.inner_text() and ' left' in head.inner_text()
+    pg.locator('.importProgress button').click()
+    assert 'left' not in head.inner_text()
+    lib.gate.set()
+    pg.locator('dialog[open] >> text=not processed').wait_for(timeout=60000)
+    assert pg.errors == []
+
+
+def test_stop_and_resume_an_import(importing):
+    pg, lib, source = importing
+    pg.locator('input[aria-label=Folder]').set_input_files(source)
+    dialog = pg.locator('dialog[open]')
+    dialog.locator('button:has-text("Validate & import")').click()
+    dialog.locator('text=Importing file 1 of 4').wait_for()
+    # Esc while importing asks to stop after the current file and loses nothing.
+    pg.keyboard.press('Escape')
+    dialog.locator('button:has-text("Stopping after this file")').wait_for()
+    lib.gate.set()
+    dialog.locator('text=1 imported · 3 not processed').wait_for(timeout=60000)
+    assert lib.received == ['run1225.dat']
+    assert dialog.locator('.fileList li').count() == 3
+    dialog.locator('button:has-text("Validate & import")').click()
+    dialog.locator('text=3 imported · 1 rejected').wait_for(timeout=60000)
+    assert lib.received == ['run1225.dat', 'run0126.dat', 'run0226.dat', 'run0326.dat']
+    dialog.locator('button[aria-label=Close]').click()
+    assert pg.locator('dialog').count() == 0
+    assert pg.locator('.libraryList > .stationGroup').count() == 1 and pg.errors == []
+
+
+@pytest.fixture
+def stations(browser, tmp_path, monkeypatch):
+    """Library with RUN over three years and CAB over one."""
+    from test_studio_library import archive_bytes, fake_import
+    fake_import(monkeypatch)
+    lib = Library(tmp_path / 'lib')
+    for name, number, month, year in [('cab', 12, 1, 2026), ('run', 82, 5, 2024), ('run', 82, 12, 2025), ('run', 82, 1, 2026), ('run', 82, 2, 2026)]:
+        lib.import_archive(f'{name}{month:02d}{year % 100}.dat', archive_bytes(number, month, year))
+    with serve(create_app(library=lib)) as url:
+        pg = new_page(browser)
+        pg.goto(url + '/#/library')
+        pg.wait_for_selector('.stationGroup')
+        yield pg, lib
+        pg.close()
+
+
+def test_library_groups_by_year(stations):
+    pg, lib = stations
+    years = pg.locator('.yearGroup')
+
+    def shown():
+        return years.evaluate_all("x => x.map(d => [d.querySelector('summary strong').textContent, d.open])")
+
+    # Only RUN covers several years; its most recent one is open.
+    assert shown() == [['2026', True], ['2025', False], ['2024', False]]
+    cab, run = pg.locator('.libraryList > .stationGroup').all()
+    assert cab.locator('.yearGroup').count() == 0 and cab.locator('tbody tr').count() == 1
+    run.locator('summary').first.click()
+    assert years.nth(0).locator('tbody tr').count() == 2
+    # What the operator opens stays open when the list is drawn again.
+    years.nth(1).locator('summary').click()
+    pg.locator('.tabBar select').select_option('oldest')
+    assert shown() == [['2024', False], ['2025', True], ['2026', True]]
+    years.nth(1).locator('button:has-text("Delete")').click()
+    pg.locator('dialog[open] button.danger').click()
+    pg.wait_for_function("document.querySelectorAll('.yearGroup').length === 2")
+    assert shown() == [['2024', False], ['2026', True]]
+    # A search opens the groups that contain a result.
+    pg.locator('input[type=search]').fill('run')
+    assert shown() == [['2024', True], ['2026', True]]
+    pg.locator('input[type=search]').fill('')
+    assert shown() == [['2024', False], ['2026', True]]
+    assert pg.errors == []
+
+
+def test_delete_a_station_by_typing_its_name(stations):
+    pg, lib = stations
+    run = pg.locator('.libraryList > .stationGroup', has_text='RUN')
+    run.locator('summary').first.click()
+    run.locator('tr', has_text='2026-01').locator('button:has-text("Open")').click()
+    pg.wait_for_selector('.matrixCard')
+    pg.evaluate('location.hash = "#/library"')
+    pg.locator('.toolbar label:has-text("Month") select').select_option('2026-01')  # a filter does not limit the deletion
+    run.locator('button:has-text("Delete station")').click()
+    dialog = pg.locator('dialog[open]')
+    assert '4, with their reviews' in dialog.inner_text() and '2024-05 to 2026-02' in dialog.inner_text()
+    confirm, name = dialog.locator('button.danger'), dialog.locator('input')
+    assert confirm.is_disabled()
+    name.fill('RU'); name.press('Enter')
+    assert confirm.is_disabled() and len(lib.catalogue()) == 5
+    name.fill('run')
+    confirm.click()
+    pg.wait_for_function("!document.querySelector('dialog')")
+    assert [w['station'] for w in lib.catalogue()] == ['CAB']
+    assert len(list((lib.root / '.trash').iterdir())) == 4
+    assert run.count() == 0 and pg.errors == []

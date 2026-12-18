@@ -1,5 +1,26 @@
 # Changelog
 
+## Studio 1.3.0
+
+Import of many files, and a library that stays readable with several years of data. Existing libraries and workspaces open unchanged; the HTTP API has one new endpoint.
+
+### Import
+
+- The import dialog accepts whole folders, subfolders included, chosen or dropped. The limit of 24 files is removed from the interface (`POST /api/import` keeps it per request).
+- The chosen files are listed by station and year. A file, a year or a whole station can be unselected before the import; two files for the same month are marked.
+- Files are imported one at a time, in chronological order, with a progress bar, the name of the current file and the estimated remaining time.
+- The import can be stopped, then resumed with the remaining files.
+- The result is summarised by number of files; rejected files are listed first, with the reason.
+
+### Station Library
+
+- A station with files from at least two years is grouped by year. Only the most recent year starts open; groups opened or closed by hand stay so until the page is reloaded.
+- **Delete station…**, at the bottom of an open station, removes all its files and reviews after the station name is typed. A recovery copy of each file is kept in `.trash`.
+
+### Context bar
+
+- The ⓘ next to the source file opens a panel on click, with hashes to copy. It only had a browser tooltip, which did not always appear.
+
 ## Studio 1.2.0
 
 Metadata editing and data versions. Existing libraries and workspaces open unchanged; an older Studio ignores metadata edits without warning and exports the original header, so do not go back to an older release once a file has some. No scientific algorithm, threshold or flag changed, and no new dependency.

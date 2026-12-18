@@ -269,6 +269,14 @@ def create_app(session=None, *, library=None, profiles=None):
         result['current_deleted'] = workspace_id == current
         return result
 
+    @app.post('/api/library/delete-station')
+    async def delete_station(request: Request):
+        library=request.state.library
+        if library is None or not library.writable(): raise Forbidden('Deletion not permitted')
+        body=await request.json()
+        if not isinstance(body,dict) or set(body)!={'station','workspaces'}: raise ValueError('Invalid deletion payload')
+        return await run_in_threadpool(lambda: library.delete_station(body['station'],expected=body['workspaces']))
+
     @app.post('/api/import')
     async def upload(request: Request, files: list[UploadFile] = File(...)):
         library=request.state.library

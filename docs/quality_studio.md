@@ -1,8 +1,8 @@
-# BSRN Quality Studio 1.2.0 — user and API guide
+# BSRN Quality Studio 1.3.0 — user and API guide
 
 Quality Studio is an optional local interface for reviewing **one-minute** BSRN station-to-archive data, one UTC station-month per workspace. The scientific algorithms, thresholds and flag semantics are those of the upstream `bsrn` package: Studio introduces no QC test, no threshold and no new flag. It records operator decisions next to the automatic results, never in place of them.
 
-Studio 1.2.0 is the version of the Studio interface; the `bsrn` package keeps its own version (0.2.1).
+Studio 1.3.0 is the version of the Studio interface; the `bsrn` package keeps its own version (0.2.1).
 
 ## Install and start
 
@@ -38,7 +38,7 @@ The navigation rail follows the five steps of the work, then two read-only tools
 
 | View | Purpose | Edits data |
 | --- | --- | --- |
-| 1. **Station Library** | Import `.dat`/`.dat.gz` files, find and open a station-month version, delete (recoverable). | No |
+| 1. **Station Library** | Import `.dat`/`.dat.gz` files or whole folders, find and open a station-month version, delete (recoverable). | No |
 | 2. **Monthly Overview** | Month-level results only: review progress, availability, automatic QC by family, anomalies to review, flag distribution per day, days needing attention, availability per component. Every cell drills down to the day. | No |
 | 3. **Daily QC** | Review automatic results by exception and declare manual flags on one UTC day. | Yes |
 | 4. **Metadata** | Check and edit the logical records LR0001–LR0009 of the file. | Yes |
@@ -46,7 +46,25 @@ The navigation rail follows the five steps of the work, then two read-only tools
 | Analysis | Closure scatter, day comparison, solar geometry, instrument health. | No |
 | Versions | Compare two source versions of a station-month and transfer compatible decisions. | Transfer only |
 
-A context bar under the page title shows the station, month, source file (hover the ⓘ for QC mode, upstream version and hashes), journal revision, validated share and save state.
+A context bar under the page title shows the station, month, source file (click the ⓘ for the QC mode, the `bsrn` version and the hashes to copy), journal revision, validated share and save state.
+
+### Importing files
+
+**Import files** accepts any number of files, chosen or dropped, and whole folders with their subfolders. Only the names `XXXMMYY.dat` and `XXXMMYY.dat.gz` are kept; the number of other files is shown. The browser may ask to confirm the "upload" of a folder: the files only go to Studio, on your own computer.
+
+The chosen files are listed by station and year, all selected. Clear the box of a file, a year or a station to leave it out; the files left out stay listed, so they can be selected again. When two files have the same station and month, their folders are shown to tell them apart. Years start folded beyond 36 files.
+
+Files are imported one after the other, by station and in chronological order. The progress bar shows the file being validated and checked by the automatic QC, which takes a few seconds per file. The estimated remaining time appears after two files; it follows the last eight files, so it adjusts when new files come after files already in the library.
+
+- A rejected file does not stop the import. Rejected files are listed first at the end, with the reason.
+- **Stop** (or closing the dialog, or Esc) ends the import after the current file. Imported files are kept, and the remaining ones stay listed to resume.
+- A file that is already in the library is recognised by its content, and its review is preserved. The same folder can therefore be imported again to add only the new files.
+
+### Browsing the library
+
+**Station archives** groups the files by station, and by year when a station has files from at least two years. Only the most recent year starts open. Groups you open or close stay that way until the page is reloaded, and a search opens every group with a result.
+
+**Delete station…**, at the bottom of an open station, removes all its files and reviews at once, including those hidden by the filters. Type the station name to confirm (case and accents are ignored). See [recovery](#workspace-recovery-and-backup).
 
 ### Monthly Overview
 
@@ -185,6 +203,7 @@ Restart Studio after changing the configuration. The CLI binds to **loopback onl
 ## Workspace recovery and backup
 
 - **Delete** (Station Library) removes one exact source version and its review from the active catalogue, after confirming the station, month, filename, hash and revision. Operators can remove only their own station's files; executive reviewers cannot remove files.
+- **Delete station…** does the same for every file of one station, under the same permissions, after its name is typed. Nothing is removed if a file was added or reviewed since the list was displayed. If a folder is in use (Windows), the removal stops there: the files already removed are in `.trash`, the others stay in the library.
 - Removal moves the whole workspace to `<library>/.trash/<workspace-id>-<unique-id>`; data and journal are not erased. To restore it, stop Studio and move the folder back to `<library>/<workspace-id>` (the 64-character prefix), without overwriting an existing workspace.
 - Back up the complete library while Studio is stopped: source files, snapshots, manifests, SQLite journals and, where appropriate, `.trash`.
 
@@ -240,6 +259,10 @@ if not errors:
 The flag registry `bsrn.review.flags` is the single description of tests used by the engine, the API and the interface: family, label, target variables (identical to upstream masking, tested), required inputs and condition text.
 
 ## HTTP API
+
+### 1.3.0
+
+- `POST /api/library/delete-station` (`station`, `workspaces`: the revision of each workspace id) removes all the files of a station. It answers 409 when `workspaces` is not the exact current content of the station.
 
 ### 1.2.0
 

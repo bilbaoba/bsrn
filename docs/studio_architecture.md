@@ -1,4 +1,4 @@
-# Studio 1.2.0 — architecture
+# Studio 1.3.0 — architecture
 
 Studio separates three concerns that were previously interleaved: the scientific engine (Python, no web dependency), the HTTP service (a thin FastAPI layer), and the interface (native ES modules, no build step). Scientific results are computed once, server-side; the browser only displays them and sends journaled commands.
 
@@ -52,7 +52,7 @@ assets/
     timechart.js        stacked panels on one UTC axis: zoom, interval/box selection, click
     calendar.js         month calendar with day status
   js/views/
-    library.js monthly.js daily.js dailychart.js inspector.js metadata.js finalize.js analysis.js versions.js
+    library.js importdialog.js monthly.js daily.js dailychart.js inspector.js metadata.js finalize.js analysis.js versions.js
 ```
 
 State keys:
@@ -75,6 +75,7 @@ Views subscribe and re-render only the parts whose keys changed. Day loads are g
 
 ## Data flow
 
+0. **Import:** one `POST /api/import` per file, sent by `importdialog.js`. The progress needs no server state, and the other requests are served between two files.
 1. **Library:** `GET /api/library` → open → `GET /api/state` (registry, queue, days, history, monthly quality).
 2. **Monthly:** `GET /api/monthly-overview?revision=N`, cached per revision.
 3. **Daily:** `GET /api/day/{day}` → raw, automatic, effective and manual layers, flags, diagnostics, ledger.

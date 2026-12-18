@@ -167,3 +167,30 @@ class Library:
             move_folder(target,tomb)
             self._open.cache_clear()
             return dict(id=key,station=manifest['station'],dataset_id=dataset_id,deleted=True,recovery=tomb.name)
+
+    def delete_station(self,station,*,expected):
+        """Remove every review of a station, each one recoverable as after ``delete``.
+
+        ``expected`` maps the workspace ids shown to the operator to their revisions:
+        nothing is removed when the station has changed since."""
+        from uuid import uuid4
+        from bsrn.review.session import Conflict
+        if not isinstance(station,str) or not re.fullmatch('[A-Z]{3}',station): raise ValueError('Invalid station code')
+        self.guard(station,True)
+        with self.lock:
+            current={w['id']:w['revision'] for w in self.catalogue() if w['station']==station}
+            if not current: raise ValueError(f'No file of station {station} in the library')
+            if current!=expected: raise Conflict('The station changed; refresh the library before removing it')
+            trash=self.root/'.trash'
+            if trash.is_symlink(): raise ValueError('Unsafe recovery directory')
+            trash.mkdir(exist_ok=True,mode=0o700)
+            recovery=[]
+            try:
+                for key in current:
+                    tomb=trash/(key+'-'+uuid4().hex)
+                    move_folder(self.root/key,tomb)
+                    recovery.append(tomb.name)
+            except OSError as e:
+                raise ValueError(f'{len(recovery)} of {len(current)} files removed, then a folder could not be moved. Close the programs using it and try again') from e
+            finally: self._open.cache_clear()
+            return dict(station=station,deleted=len(recovery),recovery=recovery)

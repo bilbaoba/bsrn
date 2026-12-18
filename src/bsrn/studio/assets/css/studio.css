@@ -73,7 +73,10 @@ h1, h2, h3 { margin: 0; }
 .ctx { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .ctxLabel { font-weight: 600; color: var(--ink-2); }
 .ctx select { max-width: 260px; }
-.infoDot { color: var(--muted); cursor: help; display: inline-flex; }
+.infoDot { color: var(--muted); }
+.infoPanel { inset: auto; margin: 0; width: 392px; max-width: calc(100vw - 16px); padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--card); color: var(--ink); box-shadow: 0 8px 24px rgba(8,28,44,.2); }
+.infoPanel h3 { font-size: 13px; margin-bottom: 8px; overflow-wrap: anywhere; white-space: normal; }
+.infoPanel dl.details { margin: 0; align-items: center; }
 .savedState { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 6px; font-weight: 600; margin-left: auto; }
 .savedState.ok { background: var(--green-100); color: #13704b; }
 .savedState.busy { background: var(--auto-100); color: #8a5209; }
@@ -179,10 +182,37 @@ code.hash { font: 12px ui-monospace, Consolas, monospace; background: #f2f5f8; b
 .stationGroup > summary .chev { transition: transform .15s; transform: rotate(-90deg); }
 .stationGroup[open] > summary .chev { transform: none; }
 .stationGroup > summary progress { width: 120px; }
-.dropZone { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px; border: 2px dashed var(--line-strong); border-radius: var(--radius); cursor: pointer; color: var(--muted); margin-bottom: 10px; }
-.dropZone.over, .dropZone:hover { border-color: var(--teal-500); background: var(--teal-50); }
-.fileList { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 4px; }
+.yearGroup { border-top: 1px solid var(--line); border-bottom: 0; }
+.yearGroup > summary { padding: 7px 14px 7px 34px; background: #fbfcfd; }
+.stationFoot { display: flex; justify-content: flex-end; padding: 6px 14px; }
+.stationFoot .linkButton { color: var(--muted); font-weight: 500; }
+.stationFoot .linkButton:hover { color: var(--reject); background: none; text-decoration: underline; }
+.typed { color: var(--ink); user-select: all; }
+.dropZone { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px; border: 2px dashed var(--line-strong); border-radius: var(--radius); color: var(--muted); margin-bottom: 10px; }
+.dropChoices { display: flex; gap: 8px; margin-top: 6px; }
+.dropZone.over { border-color: var(--teal-500); background: var(--teal-50); }
+.dropZone.compact { flex-direction: row; justify-content: center; padding: 10px; gap: 10px; }
+.dropZone.compact .icon.big { width: 18px; height: 18px; } .dropZone.compact .dropChoices { margin: 0; }
+.selectionHead { display: flex; align-items: center; white-space: pre; margin-bottom: 6px; }
+.selectionList { max-height: 42vh; overflow: auto; margin-bottom: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.selectionList summary { display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer; list-style: none; }
+.selectionList summary::-webkit-details-marker { display: none; }
+.selectionList .chev { transition: transform .15s; transform: rotate(-90deg); } .selectionList [open] > summary .chev { transform: none; }
+.selectionList input { min-height: 0; margin: 0; flex: none; accent-color: var(--teal-600); }
+.pickStation + .pickStation { border-top: 1px solid var(--line); } .pickStation > summary { background: var(--head); }
+.pickYear { border-top: 1px solid var(--line); } .pickYear > summary { padding-left: 28px; }
+.fileList { list-style: none; padding: 2px 10px 8px 52px; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 2px 12px; }
+.fileList label { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; padding: 3px 0; cursor: pointer; }
+.fileList small { color: var(--muted); } .fileList .samePath { flex-basis: 100%; padding-left: 21px; color: #8a5209; overflow-wrap: anywhere; }
+.fileList li.off .fileName { color: var(--muted); text-decoration: line-through; }
+.importProgress { display: grid; gap: 8px; padding: 12px 0; }
+.importProgress > div { display: flex; align-items: center; white-space: pre; font-variant-numeric: tabular-nums; }
+.importProgress progress { height: 10px; animation: importing 1.6s ease-in-out infinite; }
+.importProgress > span { min-height: 1.4em; overflow-wrap: anywhere; }
+@keyframes importing { 50% { opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .importProgress progress { animation: none; } }
 .importResults { display: grid; gap: 6px; margin-top: 10px; }
+.importResults summary { cursor: pointer; }
 .importResult { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--line); }
 .importResult small { grid-column: 1; color: var(--muted); }
 .importResult button { grid-row: 1 / span 2; grid-column: 2; align-self: center; }

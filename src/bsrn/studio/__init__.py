@@ -1,5 +1,5 @@
 """Optional local interactive review interface."""
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 from .app import create_app
 from bsrn.review import ReviewSession

@@ -1,10 +1,13 @@
 // Station Library — import, browse and manage monthly station files. One purpose:
 // choosing the file to work on. No quality analysis is shown here.
-import { h, clear, icon, modal, toast } from '../core/dom.js';
+import { h, clear, icon, modal, toast, copyButton } from '../core/dom.js';
 import { store, prefs } from '../core/store.js';
-import * as api from '../core/api.js';
-import { loadCatalogue, openWorkspace, deleteWorkspace, go, writable } from '../core/actions.js';
+import { loadCatalogue, openWorkspace, deleteWorkspace, deleteStation, go, writable } from '../core/actions.js';
 import { pct, fmt, versionLabel } from '../core/qc.js';
+import { importDialog } from './importdialog.js';
+
+// Groups opened or closed by the operator, kept while Studio stays open in the browser.
+const folds = new Map();
 
 export function mount(root) {
   const ui = { station: 'all', month: 'all', search: '', grouped: true, sort: prefs.get('librarySort', 'recent') };
@@ -22,8 +25,8 @@ export function mount(root) {
     const all = c.workspaces;
     if (!all.length) {
       return clear(body, h('section.card.emptyState', icon('upload', 'big'), h('h2', 'Your BSRN station library is empty'),
-        h('p', 'Import monthly station-to-archive files (.dat or .dat.gz). Validation and automatic QC run before a review is created.'),
-        writable() ? h('button.primary', { onclick: importDialog }, icon('upload'), 'Import files') : null));
+        h('p', 'Import monthly station-to-archive files (.dat or .dat.gz), one by one or a whole folder. Validation and automatic QC run before a review is created.'),
+        writable() ? h('button.primary', { onclick: () => importDialog({ open }) }, icon('upload'), 'Import files') : null));
     }
     const stations = [...new Set(all.map(w => w.station))].sort();
     const months = [...new Set(all.map(w => w.month))].sort().reverse();
@@ -36,7 +39,7 @@ export function mount(root) {
       h('label.search', icon('search'), h('input', { type: 'search', placeholder: 'Search by filename, station or hash…', value: ui.search,
         oninput: e => { ui.search = e.target.value; drawList(); } })),
       h('span.spacer'),
-      writable() ? h('button.primary', { onclick: importDialog }, icon('upload'), 'Import files') : null);
+      writable() ? h('button.primary', { onclick: () => importDialog({ open }) }, icon('upload'), 'Import files') : null);
     const days = all.reduce((a, w) => a + w.days, 0), validated = all.reduce((a, w) => a + w.validated, 0);
     const pending = all.reduce((a, w) => a + w.pending, 0);
     const kpis = h('div.kpiRow',
@@ -73,15 +76,36 @@ export function mount(root) {
     if (!ui.grouped) return [table(rows)];
     return [...new Set(rows.map(w => w.station))].map((st, i) => {
       const items = rows.filter(w => w.station === st);
-      const days = items.reduce((a, w) => a + w.days, 0), done = items.reduce((a, w) => a + w.validated, 0);
-      const pending = items.reduce((a, w) => a + w.pending, 0);
-      const group = h('details.stationGroup', { open: i === 0 || items.some(w => w.id === store.workspaceId) || !!ui.search },
-        h('summary', icon('down', 'chev'), icon('pin'), h('strong', `${st} – ${items[0].station_name}`), h('span.chip.teal', `${items.length} files`),
-          h('span.spacer'), h('progress', { max: days || 1, value: done }), h('span.muted', `${pct(done, days, 0)} validated`),
-          h('span.sep'), h('span', { class: pending ? 'warnText' : 'muted' }, `${pending} pending anomalies`)),
-        table(items));
-      return group;
+      return fold(st, [icon('pin'), h('strong', `${st} – ${items[0].station_name}`)], items,
+        i === 0 || items.some(w => w.id === store.workspaceId),
+        [years(st, items), writable() ? h('div.stationFoot',
+          h('button.linkButton.small', { onclick: () => confirmDeleteStation(st, items[0].station_name) }, 'Delete station…')) : null]);
     });
+  }
+
+  /** One group per year when there are several; only the most recent one starts open. */
+  function years(st, items) {
+    const list = [...new Set(items.map(w => w.month.slice(0, 4)))].sort().reverse();
+    if (list.length < 2) return table(items);
+    const latest = list[0];
+    if (ui.sort === 'oldest') list.reverse();
+    return list.map(y => {
+      const files = items.filter(w => w.month.startsWith(y));
+      return fold(`${st} ${y}`, [icon('calendar'), h('strong', y)], files, y === latest, table(files), 'yearGroup');
+    });
+  }
+
+  /** Collapsible group with its review progress. A search opens every group. */
+  function fold(key, label, items, open, content, cls = '') {
+    const days = items.reduce((a, w) => a + w.days, 0), done = items.reduce((a, w) => a + w.validated, 0);
+    const pending = items.reduce((a, w) => a + w.pending, 0);
+    const el = h('details.stationGroup', { class: cls, open: !!ui.search || (folds.get(key) ?? open) },
+      h('summary', { onclick: () => { if (!ui.search) folds.set(key, !el.open); } },
+        icon('down', 'chev'), label, h('span.chip.teal', `${items.length} file${items.length > 1 ? 's' : ''}`),
+        h('span.spacer'), h('progress', { max: days || 1, value: done }), h('span.muted', `${pct(done, days, 0)} validated`),
+        h('span.sep'), h('span', { class: pending ? 'warnText' : 'muted' }, `${pending} pending anomalies`)),
+      content);
+    return el;
   }
 
   function table(rows) {
@@ -92,7 +116,7 @@ export function mount(root) {
         return h('tr', { class: w.id === store.workspaceId ? 'current' : '' },
           h('td', w.station), h('td', w.month), h('td', icon('file'), ' ', w.filename),
           h('td', h('code.hash', { title: hash }, hash.slice(0, 10)),
-            h('button.iconButton.small', { title: 'Copy full hash', 'aria-label': 'Copy full hash', onclick: () => navigator.clipboard?.writeText(hash).then(() => toast('Hash copied')) }, icon('copy'))),
+            copyButton(hash, 'Copy full hash')),
           h('td', h('span.chip', { class: w.source_version === 0 ? 'amber' : 'blue' }, versionLabel(w.source_version)),
             w.parent ? h('small.muted', { title: `Created by Studio from revision r${w.parent.revision}` }, ` from v${w.parent.version}`) : null), h('td', h('span.chip.teal', 'r' + w.revision)),
           h('td', h('div.progressCell', h('span', pct(w.validated, w.days, 0)), h('progress', { max: w.days || 1, value: w.validated }))),
@@ -122,42 +146,33 @@ export function mount(root) {
     });
   }
 
-  function importDialog() {
-    let files = [];
-    const input = h('input', { type: 'file', multiple: true, accept: '.dat,.gz', hidden: true, onchange: e => add(e.target.files) });
-    const list = h('ul.fileList'), results = h('div.importResults', { role: 'status', 'aria-live': 'polite' });
-    const submit = h('button.primary', { disabled: true, onclick: run }, icon('upload'), 'Validate & import');
-    const zone = h('label.dropZone', {
-      ondragover: e => { e.preventDefault(); zone.classList.add('over'); }, ondragleave: () => zone.classList.remove('over'),
-      ondrop: e => { e.preventDefault(); zone.classList.remove('over'); add(e.dataTransfer.files); },
-    }, input, icon('upload', 'big'), h('strong', 'Drop .dat or .dat.gz files here'), h('span', 'or click to browse'));
-    function add(fileList) {
-      files = [...files, ...fileList].slice(0, 24);
-      clear(list, files.map(f => h('li', icon('file'), f.name, h('span.muted', ` · ${(f.size / 1048576).toFixed(2)} MiB`))));
-      submit.disabled = !files.length;
-    }
-    async function run() {
-      submit.disabled = true;
-      clear(results, h('p.muted', 'Validating archives and running automatic QC…'));
-      try {
-        const r = await api.upload(files);
-        files = []; clear(list);
-        clear(results, r.results.map(x => h('div.importResult', { class: x.status },
-          h('strong', `${x.filename} · ${x.status}`),
-          h('small', x.error || (x.status === 'existing' ? `Identical content; existing review preserved · SHA-256 ${x.content_sha256.slice(0, 12)}`
-            : `${x.distinct_version ? 'New independent version · ' : ''}${x.validation.station} · ${fmt(x.validation.minutes)} minutes · LR${x.validation.records.join(', LR')}`
-              + (x.validation.station_number_verified === false ? ' · station number not cross-checked' : ''))),
-          x.id ? h('button.small', { onclick: async () => { m.close(); await open({ id: x.id }); } }, 'Open', icon('right')) : null)));
-        await loadCatalogue();
-        render();
-      } catch (e) {
-        clear(results, h('p.errorText', e.message));
-      } finally { submit.disabled = !files.length; }
-    }
+  /** Uncommon and far-reaching: the name must be typed, and all files go, shown by the filters or not. */
+  function confirmDeleteStation(station, name) {
+    const files = store.catalogue.workspaces.filter(w => w.station === station);
+    const months = files.map(w => w.month).sort();
+    const plain = text => text.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(); // Izana = Izaña
+    const matches = () => plain(input.value) === plain(name);
+    const input = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', oninput: () => { button.disabled = !matches(); } });
+    const details = h('dl.details', [['Station', `${station} – ${name}`], ['Files', `${files.length}, with their reviews`],
+      ['Period', months[0] === months.at(-1) ? months[0] : `${months[0]} to ${months.at(-1)}`],
+      ['Days validated', `${fmt(files.reduce((a, w) => a + w.validated, 0))} of ${fmt(files.reduce((a, w) => a + w.days, 0))}`]]
+      .flatMap(([k, v]) => [h('dt', k), h('dd', v)]));
     const m = modal({
-      title: 'Import station-to-archive files', subtitle: 'Standard names XXXMMYY.dat[.gz] · complete 1-minute grid · up to 24 files, 64 MiB each.',
-      body: h('div', zone, list, submit, results),
+      title: 'Delete the whole station?', className: 'danger',
+      subtitle: 'Every file of this station and its saved review are removed from the Station Library, including those hidden by the filters.',
+      body: h('div', details, h('p.muted', 'A complete recovery copy of each file is kept in the library .trash folder.'),
+        h('label.field', h('span', 'Type ', h('strong.typed', name), ' to confirm'), input)),
+      actions: [{ label: 'Cancel' }, { label: 'Delete the station', kind: 'danger', icon: 'trash', disabled: true, onclick: async close => {
+        button.disabled = input.disabled = true;
+        try {
+          await deleteStation(station, files);
+          close(true); toast(`Station ${station} removed · recovery copies retained`, 'success'); render();
+        } catch (e) { toast(e.message, 'error'); close(false); await loadCatalogue(); render(); }
+      } }],
     });
+    const button = m.el.querySelector('.modalFoot .danger');
+    input.addEventListener('keydown', e => { if (e.key === 'Enter' && matches()) button.click(); });
+    input.focus();
   }
 
   render();

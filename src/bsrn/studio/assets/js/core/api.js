@@ -29,10 +29,16 @@ export const post = async (url, body) => (await request(url, {
 
 export const remove = async url => (await request(url, { method: 'DELETE', headers: { 'x-studio-token': token } })).json();
 
-export async function upload(files) {
+/** Import one archive and return its result: imported, existing or rejected. */
+export async function upload(file) {
+  let content;
+  // Read first: a file moved since it was chosen would otherwise look like a server failure.
+  try { content = await file.arrayBuffer(); }
+  catch { return { filename: file.name, status: 'rejected', error: 'This file can no longer be read' }; }
   const form = new FormData();
-  for (const f of files) form.append('files', f);
-  return (await request('/api/import', { method: 'POST', headers: { 'x-studio-token': token }, body: form })).json();
+  form.append('files', new Blob([content]), file.name);
+  const body = await (await request('/api/import', { method: 'POST', headers: { 'x-studio-token': token }, body: form })).json();
+  return body.results[0];
 }
 
 /** Download a server-generated file (report, archive, export) under its server name. */

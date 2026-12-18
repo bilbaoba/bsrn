@@ -152,7 +152,17 @@ export async function createVersion(version) {
 
 export async function deleteWorkspace(w) {
   await api.remove(`/api/library/${encodeURIComponent(w.id)}?revision=${w.revision}&dataset_id=${encodeURIComponent(w.dataset_id)}`);
-  if (w.id === store.workspaceId) {
+  await afterDeletion([w]);
+}
+
+/** Remove all the files of a station. The server refuses if they are not exactly `files`. */
+export async function deleteStation(station, files) {
+  await api.post('/api/library/delete-station', { station, workspaces: Object.fromEntries(files.map(w => [w.id, w.revision])) });
+  await afterDeletion(files);
+}
+
+async function afterDeletion(files) {
+  if (files.some(w => w.id === store.workspaceId)) {
     prefs.set('workspace', null);
     set({ workspaceId: null, session: null, dayData: null, day: null });
   }

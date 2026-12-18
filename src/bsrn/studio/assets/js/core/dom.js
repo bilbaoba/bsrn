@@ -66,6 +66,7 @@ const PATHS = {
   search: 'M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14zM16 16l5 5',
   pin: 'M12 22s7-7 7-12a7 7 0 0 0-14 0c0 5 7 12 7 12zM12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   file: 'M6 2h9l5 5v15H6zM15 2v5h5',
+  folder: 'M3 5h6l2 3h10v12H3z',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
   flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
   note: 'M5 4h14v12l-4 4H5zM15 20v-4h4',
@@ -103,20 +104,30 @@ export function toast(message, kind = 'info') {
   toastTimer = setTimeout(() => { el.hidden = true; }, kind === 'error' ? 7000 : 3500);
 }
 
-/** Modal dialog. Resolves with the value passed to close(), or null on cancel. */
-export function modal({ title, subtitle, body, actions = [], className = '' }) {
+/** Small button copying a text that is displayed shortened. */
+export function copyButton(text, label) {
+  return h('button.iconButton.small', { title: label, 'aria-label': label, onclick: async () => {
+    try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('The browser refused to copy', 'error'); }
+  } }, icon('copy'));
+}
+
+/** Modal dialog. Resolves with the value passed to close(), or null on cancel.
+ *  `beforeClose` may return false to keep it open when the operator cancels. */
+export function modal({ title, subtitle, body, actions = [], className = '', beforeClose = () => true }) {
   const dlg = h('dialog.modal', { class: className });
   let resolve;
   const done = new Promise(r => { resolve = r; });
   const close = value => { if (dlg.open) dlg.close(); dlg.remove(); resolve(value ?? null); };
+  const cancel = () => { if (beforeClose()) close(null); };
   const head = h('header.modalHead',
     h('div', h('h2', title), subtitle ? h('p.muted', subtitle) : null),
-    h('button.iconButton', { title: 'Close', 'aria-label': 'Close', onclick: () => close(null) }, icon('x')));
+    h('button.iconButton', { title: 'Close', 'aria-label': 'Close', onclick: cancel }, icon('x')));
   const foot = actions.length ? h('footer.modalFoot', actions.map(a => h('button', {
     class: a.kind || '', disabled: a.disabled, onclick: () => (a.onclick ? a.onclick(close) : close(a.value)),
   }, a.icon ? icon(a.icon) : null, a.label))) : null;
   dlg.append(head, h('div.modalBody', body), foot || '');
-  dlg.addEventListener('cancel', e => { e.preventDefault(); close(null); });
+  dlg.addEventListener('cancel', e => { e.preventDefault(); cancel(); });
+  dlg.addEventListener('close', () => close(null)); // browsers close it on a repeated Esc, whatever the page asks
   document.body.append(dlg);
   dlg.showModal();
   return { el: dlg, close, done };

@@ -1,4 +1,14 @@
-# Studio 1.2.0 — test report
+# Studio 1.3.0 — test report
+
+## 1.3.0 (2026-12-17)
+
+Environment: Linux, Python 3.14, pytest, installed Google Chrome driven by Playwright (`/favicon.ico` stubbed, as for 1.1.0).
+
+- `pytest tests`: **110 passed**, browser tests included.
+- `test_studio_browser.py`: two new tests import a folder (order, ignored files, progress, one rejected file), and stop then resume an import; two others cover the groups by year and the deletion of a station by typing its name; one checks the remaining time; one unselects files, years and a station before an import; one opens and closes the file details.
+- `test_studio_library.py`: two new tests cover the deletion of a station (token, permissions, outdated list, recovery) and its interruption by a folder in use.
+- **Real files:** the 12 QIQ 2024 archives were imported by dropping their parent folder, with Studio stopped and restarted after two files. All 12 were imported, in about 4 s each.
+- **Not run:** Windows, macOS, Firefox, Safari; batches of more than 12 files.
 
 ## 1.2.0 (2026-12-16)
 
